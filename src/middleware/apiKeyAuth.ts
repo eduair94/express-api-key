@@ -104,6 +104,8 @@ export interface ApiKeyMiddlewareOptions {
   exposeStatsEndpoint?: boolean;
   statsEndpointPath?: string;
   countOnly200?: boolean; // If true, only count requests with 200 status code (default: true)
+  /** Trusted synchronous response policy. Explicit true skips both quota and debit accounting. */
+  usageExempt?: (req: Request, res: Response) => boolean;
   /** Optional internal debit accounting; does not change which responses cost a credit. */
   usageAccounting?: UsageAccountingOptions;
   exposeDashboard?: boolean; // If true, expose a UI dashboard at dashboardPath
@@ -612,7 +614,19 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
     // The response status decides billing exactly as before. Accounting, when
     // enabled, is part of that same atomic write, never a second operation.
     res.once("finish", () => {
-      const shouldCount = countOnly200 ? res.statusCode === 200 : true;
+      let exempt = false;
+      if (options.usageExempt) {
+        try { exempt = options.usageExempt(req, res) === true; }
+        catch {
+          // A broken optional policy cannot silently grant free usage or expose input.
+          const warningAt = Date.now();
+          if (warningAt - lastDebitWarningAt >= 60_000) {
+            lastDebitWarningAt = warningAt;
+            console.warn('[express-api-key] usage exemption policy failed');
+          }
+        }
+      }
+      const shouldCount = !exempt && (countOnly200 ? res.statusCode === 200 : true);
       if (shouldCount) {
         const completedAt = new Date();
         const category = usageAccounting ? usageCategory(usageAccounting, req, res) : 'unknown';

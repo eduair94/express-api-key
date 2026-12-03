@@ -493,7 +493,21 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
         // The response status decides billing exactly as before. Accounting, when
         // enabled, is part of that same atomic write, never a second operation.
         res.once("finish", () => {
-            const shouldCount = countOnly200 ? res.statusCode === 200 : true;
+            let exempt = false;
+            if (options.usageExempt) {
+                try {
+                    exempt = options.usageExempt(req, res) === true;
+                }
+                catch (_a) {
+                    // A broken optional policy cannot silently grant free usage or expose input.
+                    const warningAt = Date.now();
+                    if (warningAt - lastDebitWarningAt >= 60000) {
+                        lastDebitWarningAt = warningAt;
+                        console.warn('[express-api-key] usage exemption policy failed');
+                    }
+                }
+            }
+            const shouldCount = !exempt && (countOnly200 ? res.statusCode === 200 : true);
             if (shouldCount) {
                 const completedAt = new Date();
                 const category = usageAccounting ? (0, usageAccounting_1.usageCategory)(usageAccounting, req, res) : 'unknown';

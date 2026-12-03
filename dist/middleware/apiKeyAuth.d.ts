@@ -1,3 +1,4 @@
+import { Request, Response } from "express";
 import { Mongoose } from "mongoose";
 import { IApiKey } from "../models/ApiKey";
 import { UsageAccountingOptions } from '../usageAccounting';
@@ -6,6 +7,8 @@ export interface ApiKeyMiddlewareOptions {
     exposeStatsEndpoint?: boolean;
     statsEndpointPath?: string;
     countOnly200?: boolean;
+    /** Trusted synchronous response policy. Explicit true skips both quota and debit accounting. */
+    usageExempt?: (req: Request, res: Response) => boolean;
     /** Optional internal debit accounting; does not change which responses cost a credit. */
     usageAccounting?: UsageAccountingOptions;
     exposeDashboard?: boolean;

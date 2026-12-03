@@ -362,3 +362,12 @@ app.get('/data', (req, res) => res.json({ ok: true }));
 
 ## License
 MIT
+# Response billing exemptions (1.8.2)
+
+`usageExempt(req, res)` is an optional, trusted synchronous predicate evaluated
+on response finish. Return `true` to skip both the quota debit and its accounting
+entry. With no predicate, status-based billing is unchanged. A thrown predicate
+keeps the normal billing policy and emits a bounded fixed-label warning.
+Use server-owned state for exemptions, never a client header. This avoids racing
+a compensating refund against an asynchronous debit or quota renewal. The
+predicate must return a boolean and must not perform asynchronous work.
