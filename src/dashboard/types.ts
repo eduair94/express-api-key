@@ -18,6 +18,8 @@ export interface DashboardData {
   revoked?: boolean;
   /** Pre-rendered subscription section HTML (empty string when none). */
   subscriptionSection?: string;
+  /** Pre-rendered purchase history section HTML (empty string when none). */
+  purchaseSection?: string;
 }
 
 export interface RoleInfo {
@@ -59,4 +61,6 @@ export interface ComputedDashboardData {
   keyStatus: 'healthy' | 'warning' | 'critical';
   /** Pre-rendered subscription section HTML (empty string when none). */
   subscriptionSection?: string;
+  /** Pre-rendered purchase history section HTML (empty string when none). */
+  purchaseSection?: string;
 }

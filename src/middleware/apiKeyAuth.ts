@@ -9,11 +9,13 @@ import {
     getSessionApiKey,
     initSessionStore,
     renderDashboard,
+    renderErrorPage,
     renderLoginPage,
     renderStatusPage,
     setSessionSecret
 } from "../dashboard";
 import { buildRenewUrl } from "../dashboard/renewLinks";
+import { parsePurchaseHistory, RECEIPT_ID, renderPurchaseHistory } from "../dashboard/purchaseHistory";
 import { parseSubscriptionStatus, renderSubscriptionPanel } from "../dashboard/subscriptionPanel";
 import { ApiKeySchema, IApiKey } from "../models/ApiKey";
 import { RoleSchema } from "../models/Role";
@@ -28,7 +30,13 @@ declare const fetch: (
     body?: string
     signal?: unknown
   },
-) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+) => Promise<{
+  ok: boolean
+  status: number
+  headers: { get(name: string): string | null }
+  json: () => Promise<unknown>
+  arrayBuffer: () => Promise<ArrayBuffer>
+}>;
 
 // Minimal AbortController declaration for Node 20 (not in ES2018 lib).
 declare class AbortController {
@@ -61,6 +69,43 @@ function observedQuotaField<Field extends 'requestCountStart' | 'maxMonthlyUsage
   return value === null ? { $eq: null, $exists: true } : value;
 }
 
+/** What the global fetch resolves to (`Response` here is Express's). */
+type FetchResponse = Awaited<ReturnType<typeof fetch>>;
+
+/**
+ * One server-side call to the subscription service on behalf of a signed-in
+ * key: the shared secret and the key in headers, a hard timeout. null on a
+ * network error or timeout; the caller reads the response (body included)
+ * before `done()` clears the timer.
+ */
+async function subscriptionServiceCall(
+  baseUrl: string,
+  internalSecret: string,
+  apiKey: string,
+  path: string,
+  timeoutMs: number,
+  init: { method?: string; body?: string } = {},
+): Promise<{ res: FetchResponse | null; done: () => void }> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const done = () => clearTimeout(timeout);
+  try {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method: init.method || "GET",
+      headers: {
+        ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}),
+        "x-internal-secret": internalSecret,
+        "x-api-key": apiKey,
+      },
+      ...(init.body !== undefined ? { body: init.body } : {}),
+      signal: controller.signal,
+    });
+    return { res, done };
+  } catch {
+    return { res: null, done };
+  }
+}
+
 async function fetchSubscriptionPanel(
   baseUrl: string,
   internalSecret: string,
@@ -70,22 +115,38 @@ async function fetchSubscriptionPanel(
   autoRenewUrl: string | null,
 ): Promise<string> {
   if (!baseUrl) return "";
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
+  const { res, done } = await subscriptionServiceCall(baseUrl, internalSecret, apiKey, "/api/subscription/status", 5000);
   try {
-    const res = await fetch(`${baseUrl}/api/subscription/status`, {
-      method: "GET",
-      headers: { "x-internal-secret": internalSecret, "x-api-key": apiKey },
-      signal: controller.signal,
-    });
-    if (!res.ok) return "";
+    if (!res || !res.ok) return "";
     return renderSubscriptionPanel(parseSubscriptionStatus(await res.json()), dashboardPath, autoRenewUrl);
   } catch {
-    return ""; // network error, timeout/abort, or bad JSON — never break the dashboard
+    return ""; // timeout/abort while reading, or bad JSON — never break the dashboard
   } finally {
-    clearTimeout(timeout);
+    done();
   }
 }
+
+/** The "Purchases" section, or "" when the service cannot say. */
+async function fetchPurchaseHistory(
+  baseUrl: string,
+  internalSecret: string,
+  apiKey: string,
+  dashboardPath: string,
+): Promise<string> {
+  if (!baseUrl) return "";
+  const { res, done } = await subscriptionServiceCall(baseUrl, internalSecret, apiKey, "/api/purchases", 5000);
+  try {
+    if (!res || !res.ok) return "";
+    return renderPurchaseHistory(parsePurchaseHistory(await res.json()), dashboardPath);
+  } catch {
+    return "";
+  } finally {
+    done();
+  }
+}
+
+/** A filename the receipt download may carry; anything else is replaced. */
+const RECEIPT_DISPOSITION = /^attachment; filename="[A-Za-z0-9._-]{1,100}\.pdf"$/;
 
 /**
  * In-memory rate limit map: apiKey → last accepted request timestamp (ms).
@@ -122,6 +183,12 @@ export interface ApiKeyMiddlewareOptions {
   /** Shared secret sent as x-internal-secret to the subscription API. */
   subscriptionInternalSecret?: string;
   /**
+   * Show the key's payments ("Purchases") with a PDF receipt for each, read
+   * from the subscription API (`GET /api/purchases`). Default: on whenever
+   * subscriptionApiBaseUrl is set.
+   */
+  purchaseHistoryEnabled?: boolean;
+  /**
    * Checkout page that renews keys (e.g. https://whatsapp-sub.checkleaked.com/).
    * When set, the dashboard shows "Add credits" / "Renew now" links to
    * `<renewUrl>?mode=renew#key=<key>` and, with subscriptionsEnabled, a
@@ -150,6 +217,7 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
   const subscriptionsEnabled = options.subscriptionsEnabled ?? false;
   const subscriptionApiBaseUrl = (options.subscriptionApiBaseUrl || "").replace(/\/+$/, "");
   const subscriptionInternalSecret = options.subscriptionInternalSecret || "";
+  const purchaseHistoryEnabled = (options.purchaseHistoryEnabled ?? true) && !!subscriptionApiBaseUrl;
   const renewUrl = options.renewUrl || "";
 
   if (renewUrl && !buildRenewUrl(renewUrl, "probe")) {
@@ -388,18 +456,25 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
 
       // Compute additional dashboard metrics
       const computedData = computeDashboardData(dashboardData);
-      if (subscriptionsEnabled) {
-        computedData.subscriptionSection = await fetchSubscriptionPanel(
-          subscriptionApiBaseUrl,
-          subscriptionInternalSecret,
-          apiKey,
-          dashboardPath,
-          // Nothing is sold on a revoked key: no "Turn on auto-renew".
-          dashboardData.revoked
-            ? null
-            : buildRenewUrl(renewUrl, apiKey, { autoRenew: true, src: "dashboard_autorenew" }),
-        );
-      }
+      const [subscriptionSection, purchaseSection] = await Promise.all([
+        subscriptionsEnabled
+          ? fetchSubscriptionPanel(
+              subscriptionApiBaseUrl,
+              subscriptionInternalSecret,
+              apiKey,
+              dashboardPath,
+              // Nothing is sold on a revoked key: no "Turn on auto-renew".
+              dashboardData.revoked
+                ? null
+                : buildRenewUrl(renewUrl, apiKey, { autoRenew: true, src: "dashboard_autorenew" }),
+            )
+          : Promise.resolve(""),
+        purchaseHistoryEnabled
+          ? fetchPurchaseHistory(subscriptionApiBaseUrl, subscriptionInternalSecret, apiKey, dashboardPath)
+          : Promise.resolve(""),
+      ]);
+      computedData.subscriptionSection = subscriptionSection;
+      computedData.purchaseSection = purchaseSection;
 
       res.setHeader("Content-Type", "text/html");
       // The page holds the key itself: never cached, never stored by a proxy.
@@ -411,26 +486,22 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
       router.post(`${dashboardPath}/subscription/change`, async (req: Request, res: Response) => {
         const apiKey = await getSessionApiKey(req, sessionOptions);
         if (!apiKey) return res.redirect(`${dashboardPath}/login`);
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 10000);
+        const { res: r, done } = await subscriptionServiceCall(
+          subscriptionApiBaseUrl,
+          subscriptionInternalSecret,
+          apiKey,
+          "/api/subscription/change",
+          10000,
+          { method: "POST", body: JSON.stringify({ requestsAmount: Number(req.body?.requestsAmount) }) },
+        );
         try {
-          const r = await fetch(`${subscriptionApiBaseUrl}/api/subscription/change`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-internal-secret": subscriptionInternalSecret,
-              "x-api-key": apiKey,
-            },
-            body: JSON.stringify({ requestsAmount: Number(req.body?.requestsAmount) }),
-            signal: controller.signal,
-          });
-          const j = (await r.json()) as { approveUrl?: string | null };
+          const j = r ? ((await r.json()) as { approveUrl?: string | null }) : null;
           // Price increases require PayPal re-approval: send the buyer there.
           if (j && j.approveUrl) return res.redirect(j.approveUrl);
         } catch {
           // fall through to dashboard
         } finally {
-          clearTimeout(timeout);
+          done();
         }
         return res.redirect(dashboardPath);
       });
@@ -438,25 +509,62 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
       router.post(`${dashboardPath}/subscription/cancel`, async (req: Request, res: Response) => {
         const apiKey = await getSessionApiKey(req, sessionOptions);
         if (!apiKey) return res.redirect(`${dashboardPath}/login`);
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 10000);
-        try {
-          await fetch(`${subscriptionApiBaseUrl}/api/subscription/cancel`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-internal-secret": subscriptionInternalSecret,
-              "x-api-key": apiKey,
-            },
-            body: "{}",
-            signal: controller.signal,
-          });
-        } catch {
-          // ignore — webhook applies grace; user can retry
-        } finally {
-          clearTimeout(timeout);
-        }
+        // A failure is ignored: the webhook applies grace; the user can retry.
+        const { done } = await subscriptionServiceCall(
+          subscriptionApiBaseUrl,
+          subscriptionInternalSecret,
+          apiKey,
+          "/api/subscription/cancel",
+          10000,
+          { method: "POST", body: "{}" },
+        );
+        done();
         return res.redirect(dashboardPath);
+      });
+    }
+
+    if (purchaseHistoryEnabled) {
+      // One purchase's PDF receipt, fetched for the signed-in key only.
+      router.get(`${dashboardPath}/receipts/:invoiceId`, async (req: Request, res: Response) => {
+        const apiKey = (await getSessionApiKey(req, sessionOptions)) || req.header(headerName) || null;
+        if (!apiKey) return res.redirect(`${dashboardPath}/login`);
+        res.setHeader("Cache-Control", "no-store");
+        const invoiceId = String(req.params.invoiceId || "");
+        const failure = (status: number, heading: string, message: string) =>
+          res
+            .status(status)
+            .type("html")
+            .send(renderErrorPage({ title: heading, icon: "🧾", heading, message }));
+        const notFound = () =>
+          failure(404, "Receipt not found", "This key has no payment with that receipt number.");
+        if (!RECEIPT_ID.test(invoiceId)) return notFound();
+        const { res: upstream, done } = await subscriptionServiceCall(
+          subscriptionApiBaseUrl,
+          subscriptionInternalSecret,
+          apiKey,
+          `/api/purchases/${encodeURIComponent(invoiceId)}/receipt`,
+          15000,
+        );
+        try {
+          if (upstream && upstream.status === 404) return notFound();
+          const type = upstream?.headers.get("content-type") || "";
+          if (!upstream || !upstream.ok || !type.startsWith("application/pdf")) {
+            return failure(502, "Receipt unavailable", "The receipt could not be prepared right now. Please try again in a minute.");
+          }
+          const pdf = Buffer.from(await upstream.arrayBuffer());
+          const disposition = upstream.headers.get("content-disposition") || "";
+          res.setHeader("Content-Type", "application/pdf");
+          res.setHeader(
+            "Content-Disposition",
+            RECEIPT_DISPOSITION.test(disposition) ? disposition : 'attachment; filename="receipt.pdf"',
+          );
+          res.setHeader("X-Content-Type-Options", "nosniff");
+          return res.send(pdf);
+        } catch {
+          return failure(502, "Receipt unavailable", "The receipt could not be prepared right now. Please try again in a minute.");
+        } finally {
+          done();
+        }
       });
     }
   }

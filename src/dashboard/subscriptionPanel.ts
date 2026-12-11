@@ -4,6 +4,8 @@
  * fetches the status, `parseSubscriptionStatus` reads it, this draws it.
  */
 
+import { CARD_CLASS, escapeHtml, formatMoney, formatUtcDate } from './html'
+
 export interface SubscriptionPanelData {
   subscriptionId: string
   status: 'pending' | 'active' | 'cancelled' | 'suspended' | 'expired'
@@ -87,27 +89,15 @@ export function parseSubscriptionStatus(json: unknown): SubscriptionPanelInput |
   return null
 }
 
-function esc(s: string): string {
-  return s.replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[m] as string))
-}
+const esc = escapeHtml
+const money = formatMoney
+const d = formatUtcDate
 function n(x: unknown): string {
   const v = Number(x)
   return Number.isFinite(v) ? v.toLocaleString('en-US') : '—'
 }
-function money(x: unknown): string {
-  const v = Number(x)
-  return Number.isFinite(v) ? `$${v.toFixed(2)}` : '—'
-}
-/** "October 13, 2026" — in UTC, the clock the subscription service keeps. */
-function d(x: string | null): string {
-  if (!x) return '—'
-  const dt = new Date(x)
-  return isNaN(dt.getTime())
-    ? '—'
-    : dt.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
-}
 
-const CARD = 'bg-white dark:bg-slate-800 rounded-xl p-6 border border-slate-200 dark:border-slate-700 mb-6 animate-fade-in'
+const CARD = CARD_CLASS
 const BUTTON_PRIMARY =
   'inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium transition-colors focus-ring'
 const ICON = `<div class="p-3 bg-slate-100 dark:bg-slate-700 rounded-xl flex-shrink-0">

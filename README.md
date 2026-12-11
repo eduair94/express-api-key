@@ -61,6 +61,13 @@ subscription (`success` + `data`) is shown with change/turn-off controls; `code:
 with `autoRenew: { available, message }` offers "Turn on auto-renew" (or says why it is not
 available). Its change form uses the status's `requestBounds: { min, step }` (default 50,000 / 50,000).
 
+With `subscriptionApiBaseUrl` set, the dashboard also shows **Purchases**: every payment on the
+key from `GET <subscriptionApiBaseUrl>/api/purchases` (`{ success, data: { purchases: [{ invoiceId,
+purchasedAt, description, amount, paymentMethod }] } }`), each with a PDF receipt served at
+`<dashboardPath>/receipts/<invoiceId>` (proxied from `GET /api/purchases/<invoiceId>/receipt`, same
+secret and key headers). `purchaseHistoryEnabled: false` turns it off. If the service cannot answer,
+the section is left out.
+
 ### 4. Confirmed debit accounting (optional)
 
 ```typescript

@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { buildRenewUrl } from './renewLinks';
+import { escapeHtml } from './html';
 import { ComputedDashboardData } from './types';
 
 // Cache templates in memory for performance
@@ -195,20 +196,6 @@ function generateInsightsContent(data: ComputedDashboardData, renewLink: string 
 }
 
 /**
- * Escapes HTML special characters to prevent XSS
- */
-function escapeHtml(text: string): string {
-  const map: Record<string, string> = {
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#039;'
-  };
-  return text.replace(/[&<>"']/g, (m) => map[m]);
-}
-
-/**
  * Formats a date for display
  */
 function formatDate(date: Date | string | null, options?: Intl.DateTimeFormatOptions): string {
@@ -319,6 +306,7 @@ export function renderDashboard(
     allowedEndpointsSection: generateAllowedEndpointsSection(data.roleInfo?.allowedEndpoints),
     insightsContent: generateInsightsContent(data, renewLink),
     subscriptionSection: data.subscriptionSection ?? '',
+    purchaseSection: data.purchaseSection ?? '',
 
     // Footer
     lastUpdated: new Date().toLocaleString(),

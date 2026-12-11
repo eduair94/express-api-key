@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.9.0] - 2026-12-11
+### Added
+- Dashboard "Purchases" section: the key's payments (first purchase and renewals) read from the
+  subscription service's `GET /api/purchases`, each with a PDF receipt downloaded through
+  `<dashboardPath>/receipts/:invoiceId` (server-side proxy with the shared secret; the signed-in
+  key only). On whenever `subscriptionApiBaseUrl` is set; `purchaseHistoryEnabled: false` turns it off.
+
+### Changed
+- One helper makes every call to the subscription service (status, change, cancel, purchases,
+  receipts); the dashboard's HTML helpers are shared by its sections. Output unchanged.
+
 ## [1.7.3] - 2026-10-18
 ### Changed
 - Dependency ranges for the CLI-only packages relaxed so host apps dedupe them: `discord.js`
