@@ -547,6 +547,11 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
         );
         try {
           if (upstream && upstream.status === 404) return notFound();
+          // The service does not know this key at all (an internal or legacy
+          // key it never sold): retrying cannot help, so say so.
+          if (upstream && (upstream.status === 401 || upstream.status === 403)) {
+            return failure(404, "No receipts for this key", "Receipts are available for keys bought through checkout.");
+          }
           const type = upstream?.headers.get("content-type") || "";
           if (!upstream || !upstream.ok || !type.startsWith("application/pdf")) {
             return failure(502, "Receipt unavailable", "The receipt could not be prepared right now. Please try again in a minute.");

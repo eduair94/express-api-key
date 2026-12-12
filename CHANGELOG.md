@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.9.1] - 2026-12-11
+### Fixed
+- Receipt download for a key the subscription service does not know (it answers 401/403, e.g. an
+  internal key it never sold): a 404 "No receipts for this key" page instead of the 502 "try again
+  in a minute", which could never succeed.
+
 ## [1.9.0] - 2026-12-11
 ### Added
 - Dashboard "Purchases" section: the key's payments (first purchase and renewals) read from the

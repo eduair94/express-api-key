@@ -90,6 +90,15 @@ async function main() {
   assert.strictEqual(res.status, 404)
   assert.match(res.text, /Receipt not found/)
 
+  // A key the service never sold: no retry hint, a final answer.
+  for (const status of [401, 403]) {
+    reply = (r) => r.status(status).json({ success: false, error: 'API key required' })
+    res = await request(app).get('/dashboard/receipts/inv-1').set('x-api-key', KEY)
+    assert.strictEqual(res.status, 404)
+    assert.match(res.text, /No receipts for this key/)
+    assert.doesNotMatch(res.text, /try again/i)
+  }
+
   // A broken service, or something other than a PDF.
   reply = (r) => r.status(503).json({ success: false })
   res = await request(app).get('/dashboard/receipts/inv-1').set('x-api-key', KEY)
