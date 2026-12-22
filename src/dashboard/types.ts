@@ -20,6 +20,8 @@ export interface DashboardData {
   subscriptionSection?: string;
   /** Pre-rendered purchase history section HTML (empty string when none). */
   purchaseSection?: string;
+  /** Pre-rendered usage analytics section HTML (empty string when none). */
+  usageSection?: string;
 }
 
 export interface RoleInfo {
@@ -59,6 +61,8 @@ export interface ComputedDashboardData {
   keyExpiresDays: number | null;
   usageStatus: 'healthy' | 'warning' | 'critical';
   keyStatus: 'healthy' | 'warning' | 'critical';
+  /** Pre-rendered usage analytics section HTML (empty string when none). */
+  usageSection?: string;
   /** Pre-rendered subscription section HTML (empty string when none). */
   subscriptionSection?: string;
   /** Pre-rendered purchase history section HTML (empty string when none). */

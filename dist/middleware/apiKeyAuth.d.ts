@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { Mongoose } from "mongoose";
 import { IApiKey } from "../models/ApiKey";
 import { UsageAccountingOptions } from '../usageAccounting';
+import type { UsageAnalytics } from '../usageAnalytics';
 export interface ApiKeyMiddlewareOptions {
     headerName?: string;
     exposeStatsEndpoint?: boolean;
@@ -11,6 +12,13 @@ export interface ApiKeyMiddlewareOptions {
     usageExempt?: (req: Request, res: Response) => boolean;
     /** Optional internal debit accounting; does not change which responses cost a credit. */
     usageAccounting?: UsageAccountingOptions;
+    /**
+     * Per-key usage analytics (`createUsageAnalytics`): every call is counted by
+     * endpoint, outcome, country and response time, and the dashboard shows a
+     * "Usage" section with a CSV download. The application keeps the instance
+     * to `flush()` it before the process ends.
+     */
+    usageAnalytics?: UsageAnalytics;
     exposeDashboard?: boolean;
     dashboardPath?: string;
     docsUrl?: string;
@@ -24,6 +32,12 @@ export interface ApiKeyMiddlewareOptions {
     subscriptionApiBaseUrl?: string;
     /** Shared secret sent as x-internal-secret to the subscription API. */
     subscriptionInternalSecret?: string;
+    /**
+     * Show the key's payments ("Purchases") with a PDF receipt for each, read
+     * from the subscription API (`GET /api/purchases`). Default: on whenever
+     * subscriptionApiBaseUrl is set.
+     */
+    purchaseHistoryEnabled?: boolean;
     /**
      * Checkout page that renews keys (e.g. https://whatsapp-sub.checkleaked.com/).
      * When set, the dashboard shows "Add credits" / "Renew now" links to

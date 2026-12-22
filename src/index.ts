@@ -5,5 +5,7 @@ export * from "./middleware/apiKeyAuth";
 export { createRenewalFunction } from "./middleware/apiKeyAuth";
 export * from "./models/ApiKey";
 export * from "./models/Role";
+export { createUsageAnalytics, OTHER_ENDPOINTS, UsageAnalytics, USAGE_ANALYTICS_RETENTION_DAYS } from './usageAnalytics';
+export type { UsageAnalyticsLabels, UsageAnalyticsOptions, UsageCallDetails, UsageDay } from './usageAnalytics';
 export { USAGE_ACCOUNTING_RETENTION_DAYS } from './usageAccounting';
 export type { UsageAccountingOptions, UsageAccountingRecord, UsageAccountingDay } from './usageAccounting';

@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.10.1] - 2026-12-22
+### Fixed
+- Usage section on phones and tablets: the endpoint table no longer scrolls sideways; not found, failed
+  and response time move to a line under the endpoint.
+- Forecast dates ten months away or more include the year.
+
+## [1.10.0] - 2026-12-22
+### Added
+- Usage analytics (`usageAnalytics: createUsageAnalytics(mongoose, options)`): every authenticated
+  call is counted per key, UTC day and endpoint, with its outcome, charge, stored/live source, country
+  and response time, plus the calls refused for rate, quota or expiry. The dashboard shows them in a
+  new "Usage" section (7, 30 or 90 days) with the pace of the balance, and as a CSV at
+  `<dashboardPath>/usage.csv`. Days recorded only by `usageAccounting` appear too, with charges alone.
+  Counters are buffered and written every 5 s to `apikey_usage_daily` (190-day TTL); no path,
+  parameter or key is stored, and billing is unaffected. Off unless configured.
+
+### Fixed
+- `<dashboardPath>/css` is served: the dashboard and login pages linked to it but the request fell
+  through to the key check (401), so they were missing their gradients and usage bar colours.
+- The status badges and the usage bar get their colour classes, which were never filled in.
+- Counts are formatted the same whatever the server's locale is.
+
 ## [1.9.1] - 2026-12-11
 ### Fixed
 - Receipt download for a key the subscription service does not know (it answers 401/403, e.g. an

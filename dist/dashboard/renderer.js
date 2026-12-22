@@ -42,6 +42,7 @@ exports.renderStatusPage = renderStatusPage;
 const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
 const renewLinks_1 = require("./renewLinks");
+const html_1 = require("./html");
 // Cache templates in memory for performance
 const templateCache = new Map();
 /**
@@ -80,7 +81,7 @@ function generateAllowedEndpointsSection(allowedEndpoints) {
       <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
         <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
       </svg>
-      ${escapeHtml(ep)}
+      ${(0, html_1.escapeHtml)(ep)}
     </span>
   `).join('');
     return `
@@ -95,7 +96,7 @@ function insightLink(href, label, tone) {
     const color = tone === 'red'
         ? 'text-red-700 dark:text-red-300'
         : 'text-amber-700 dark:text-amber-300';
-    return ` <a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" class="font-semibold underline underline-offset-2 ${color}">${label}</a>`;
+    return ` <a href="${(0, html_1.escapeHtml)(href)}" target="_blank" rel="noopener noreferrer" class="font-semibold underline underline-offset-2 ${color}">${label}</a>`;
 }
 /**
  * A key that has stopped working — expired, or a purchased balance that is
@@ -122,7 +123,7 @@ function generateKeyAlert(data, renewLink) {
             : 'Every call is refused until you add credits. They go onto this same key — no code changes.')
         : 'Every call is refused until it is renewed. Contact support to renew your key.';
     const action = renewLink
-        ? `<a href="${escapeHtml(renewLink)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold transition-colors focus-ring">${expired ? 'Renew now' : 'Add credits'}</a>`
+        ? `<a href="${(0, html_1.escapeHtml)(renewLink)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold transition-colors focus-ring">${expired ? 'Renew now' : 'Add credits'}</a>`
         : '';
     return `
     <div id="keyAlert" role="alert" class="mb-6 flex flex-wrap items-center justify-between gap-4 p-5 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl animate-fade-in">
@@ -219,19 +220,6 @@ function generateInsightsContent(data, renewLink) {
     return insights.join('');
 }
 /**
- * Escapes HTML special characters to prevent XSS
- */
-function escapeHtml(text) {
-    const map = {
-        '&': '&amp;',
-        '<': '&lt;',
-        '>': '&gt;',
-        '"': '&quot;',
-        "'": '&#039;'
-    };
-    return text.replace(/[&<>"']/g, (m) => map[m]);
-}
-/**
  * Formats a date for display
  */
 function formatDate(date, options) {
@@ -249,6 +237,22 @@ function formatDateLong(date) {
     const d = typeof date === 'string' ? new Date(date) : date;
     return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
 }
+/** The key's status sits on the coloured card; the usage one on a white card. */
+const KEY_BADGE_CLASS = {
+    healthy: 'bg-emerald-100 text-emerald-800',
+    warning: 'bg-amber-100 text-amber-800',
+    critical: 'bg-red-100 text-red-800',
+};
+const USAGE_BADGE_CLASS = {
+    healthy: 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300',
+    warning: 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300',
+    critical: 'bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-300',
+};
+const PROGRESS_CLASS = {
+    healthy: 'progress-gradient',
+    warning: 'progress-gradient-warning',
+    critical: 'progress-gradient-danger',
+};
 /**
  * Renders the main dashboard HTML
  */
@@ -256,12 +260,12 @@ function renderDashboard(data, dashboardPath = '/dashboard', docsUrl = '/docs',
 /** Checkout that renews keys (see renewLinks); unset = no renewal links. */
 renewUrl) {
     var _a, _b;
-    var _c, _d;
+    var _c, _d, _e, _f;
     const template = loadTemplate('dashboard.html');
     // Nothing is sold on a revoked key: no renewal link anywhere.
     const renewLink = data.revoked ? null : (0, renewLinks_1.buildRenewUrl)(renewUrl, data.key);
     const addCreditsButton = renewLink
-        ? `<a id="addCreditsLink" href="${escapeHtml(renewLink)}" target="_blank" rel="noopener noreferrer" class="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 rounded-lg text-sm font-semibold text-white transition-colors focus-ring">
+        ? `<a id="addCreditsLink" href="${(0, html_1.escapeHtml)(renewLink)}" target="_blank" rel="noopener noreferrer" class="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 rounded-lg text-sm font-semibold text-white transition-colors focus-ring">
           <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
           </svg>
@@ -278,7 +282,7 @@ renewUrl) {
             ? 'High Usage'
             : 'Healthy';
     const keyExpiringSoonBadge = data.keyExpiresDays !== null && data.keyExpiresDays <= 7
-        ? '<span class="status-badge warning"><span class="status-dot"></span>Expiring Soon</span>'
+        ? `<span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ${USAGE_BADGE_CLASS[data.keyStatus]}">${data.keyExpiresDays <= 0 ? 'Expired' : 'Expiring soon'}</span>`
         : '';
     const keyExpiresDaysDisplay = data.keyExpiresDays !== null
         ? (data.keyExpiresDays <= 0 ? 'Expired' : `${data.keyExpiresDays} <span style="font-size:18px;font-weight:400;">days</span>`)
@@ -290,19 +294,22 @@ renewUrl) {
         // Paths
         logoutPath: `${dashboardPath}/logout`,
         cssPath: `${dashboardPath}/css`,
-        docsUrl: escapeHtml(docsUrl),
+        docsUrl: (0, html_1.escapeHtml)(docsUrl),
         // API Key info
-        key: escapeHtml(data.key),
-        role: escapeHtml(data.role),
+        key: (0, html_1.escapeHtml)(data.key),
+        role: (0, html_1.escapeHtml)(data.role),
         keyStatus: data.keyStatus,
         keyStatusText,
+        keyStatusBadgeClass: KEY_BADGE_CLASS[data.keyStatus],
         // Usage stats
-        requestCountMonth: data.requestCountMonth.toLocaleString(),
-        remaining: data.remaining.toLocaleString(),
+        requestCountMonth: data.requestCountMonth.toLocaleString('en-US'),
+        remaining: data.remaining.toLocaleString('en-US'),
         usagePercent: data.usagePercent,
-        monthlyCap: data.monthlyCap.toLocaleString(),
+        monthlyCap: data.monthlyCap.toLocaleString('en-US'),
         usageStatus: data.usageStatus,
         usageStatusText,
+        usageStatusBadgeClass: USAGE_BADGE_CLASS[data.usageStatus],
+        progressBarClass: PROGRESS_CLASS[data.usageStatus],
         // Renewal info
         renewalDaysDisplay: data.hasPerKeyQuota
             ? '—'
@@ -326,7 +333,9 @@ renewUrl) {
         keyAlert: generateKeyAlert(data, renewLink),
         allowedEndpointsSection: generateAllowedEndpointsSection((_b = data.roleInfo) === null || _b === void 0 ? void 0 : _b.allowedEndpoints),
         insightsContent: generateInsightsContent(data, renewLink),
-        subscriptionSection: (_d = data.subscriptionSection) !== null && _d !== void 0 ? _d : '',
+        usageSection: (_d = data.usageSection) !== null && _d !== void 0 ? _d : '',
+        subscriptionSection: (_e = data.subscriptionSection) !== null && _e !== void 0 ? _e : '',
+        purchaseSection: (_f = data.purchaseSection) !== null && _f !== void 0 ? _f : '',
         // Footer
         lastUpdated: new Date().toLocaleString(),
     };
@@ -347,7 +356,7 @@ function renderApiKeyRequiredPage(headerName) {
         title: 'API Key Required',
         icon: '🔑',
         heading: 'API Key Required',
-        message: `Please include your API key in the <code>${escapeHtml(headerName)}</code> header to access the dashboard.`,
+        message: `Please include your API key in the <code>${(0, html_1.escapeHtml)(headerName)}</code> header to access the dashboard.`,
     });
 }
 /**
@@ -368,7 +377,7 @@ function renderLoginPage(options = {}) {
     const template = loadTemplate('login.html');
     const errorDisplay = options.error
         ? `<div class="mb-6 p-4 bg-red-500/10 border border-red-500/20 rounded-xl">
-        <p class="text-red-400 text-sm text-center">${escapeHtml(options.error)}</p>
+        <p class="text-red-400 text-sm text-center">${(0, html_1.escapeHtml)(options.error)}</p>
       </div>`
         : '';
     return render(template, {
@@ -381,7 +390,7 @@ function renderLoginPage(options = {}) {
  */
 function generateRoleCard(role, index) {
     var _a, _b;
-    const name = escapeHtml(role.name || 'Unknown');
+    const name = (0, html_1.escapeHtml)(role.name || 'Unknown');
     const rateLimit = (_a = role.minIntervalSeconds) !== null && _a !== void 0 ? _a : 2;
     const monthlyQuota = (_b = role.maxMonthlyUsage) !== null && _b !== void 0 ? _b : 10000;
     const responseLatency = role.responseLatency;
@@ -472,7 +481,7 @@ function generateRoleCard(role, index) {
     if (role.allowedEndpoints && role.allowedEndpoints.length > 0) {
         const tags = role.allowedEndpoints.map((ep) => `
       <span class="inline-flex items-center gap-1 px-2 py-1 bg-slate-100 dark:bg-slate-600 rounded text-xs font-mono">
-        ${escapeHtml(ep)}
+        ${(0, html_1.escapeHtml)(ep)}
       </span>
     `).join('');
         endpointsHtml = `
