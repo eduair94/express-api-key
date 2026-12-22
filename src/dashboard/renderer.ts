@@ -213,6 +213,25 @@ function formatDateLong(date: Date | string | null): string {
   return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
 }
 
+type Status = 'healthy' | 'warning' | 'critical';
+
+/** The key's status sits on the coloured card; the usage one on a white card. */
+const KEY_BADGE_CLASS: Record<Status, string> = {
+  healthy: 'bg-emerald-100 text-emerald-800',
+  warning: 'bg-amber-100 text-amber-800',
+  critical: 'bg-red-100 text-red-800',
+};
+const USAGE_BADGE_CLASS: Record<Status, string> = {
+  healthy: 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300',
+  warning: 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300',
+  critical: 'bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-300',
+};
+const PROGRESS_CLASS: Record<Status, string> = {
+  healthy: 'progress-gradient',
+  warning: 'progress-gradient-warning',
+  critical: 'progress-gradient-danger',
+};
+
 /**
  * Renders the main dashboard HTML
  */
@@ -247,7 +266,7 @@ export function renderDashboard(
       : 'Healthy';
 
   const keyExpiringSoonBadge = data.keyExpiresDays !== null && data.keyExpiresDays <= 7 
-    ? '<span class="status-badge warning"><span class="status-dot"></span>Expiring Soon</span>' 
+    ? `<span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ${USAGE_BADGE_CLASS[data.keyStatus]}">${data.keyExpiresDays <= 0 ? 'Expired' : 'Expiring soon'}</span>`
     : '';
 
   const keyExpiresDaysDisplay = data.keyExpiresDays !== null 
@@ -269,14 +288,17 @@ export function renderDashboard(
     role: escapeHtml(data.role),
     keyStatus: data.keyStatus,
     keyStatusText,
+    keyStatusBadgeClass: KEY_BADGE_CLASS[data.keyStatus],
 
     // Usage stats
-    requestCountMonth: data.requestCountMonth.toLocaleString(),
-    remaining: data.remaining.toLocaleString(),
+    requestCountMonth: data.requestCountMonth.toLocaleString('en-US'),
+    remaining: data.remaining.toLocaleString('en-US'),
     usagePercent: data.usagePercent,
-    monthlyCap: data.monthlyCap.toLocaleString(),
+    monthlyCap: data.monthlyCap.toLocaleString('en-US'),
     usageStatus: data.usageStatus,
     usageStatusText,
+    usageStatusBadgeClass: USAGE_BADGE_CLASS[data.usageStatus],
+    progressBarClass: PROGRESS_CLASS[data.usageStatus],
 
     // Renewal info
     renewalDaysDisplay: data.hasPerKeyQuota
@@ -305,6 +327,7 @@ export function renderDashboard(
     keyAlert: generateKeyAlert(data, renewLink),
     allowedEndpointsSection: generateAllowedEndpointsSection(data.roleInfo?.allowedEndpoints),
     insightsContent: generateInsightsContent(data, renewLink),
+    usageSection: data.usageSection ?? '',
     subscriptionSection: data.subscriptionSection ?? '',
     purchaseSection: data.purchaseSection ?? '',
 

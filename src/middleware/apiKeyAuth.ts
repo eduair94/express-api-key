@@ -1,6 +1,7 @@
 import cookieParser from "cookie-parser";
 import { NextFunction, Request, Response, Router, json, urlencoded } from "express";
 import { Model, Mongoose, Schema } from "mongoose";
+import { join } from "path";
 import {
     DashboardData,
     computeDashboardData,
@@ -17,9 +18,12 @@ import {
 import { buildRenewUrl } from "../dashboard/renewLinks";
 import { parsePurchaseHistory, RECEIPT_ID, renderPurchaseHistory } from "../dashboard/purchaseHistory";
 import { parseSubscriptionStatus, renderSubscriptionPanel } from "../dashboard/subscriptionPanel";
+import { renderUsageSection } from "../dashboard/usageSection";
+import { forecastUsage, parseUsageRange, summarizeUsage, usageCsv } from "../dashboard/usageSummary";
 import { ApiKeySchema, IApiKey } from "../models/ApiKey";
 import { RoleSchema } from "../models/Role";
-import { configureUsageAccounting, persistUsageDebit, usageCategory, UsageAccountingOptions } from '../usageAccounting';
+import { configureUsageAccounting, persistUsageDebit, usageCategory, UsageAccountingOptions, UsageAccountingRecord } from '../usageAccounting';
+import type { UsageAnalytics } from '../usageAnalytics';
 
 // Minimal fetch declaration for Node 20 global fetch (not in ES2018 lib).
 declare const fetch: (
@@ -145,6 +149,54 @@ async function fetchPurchaseHistory(
   }
 }
 
+function sendDashboardCss(res: Response): void {
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.sendFile(join(__dirname, "..", "dashboard", "templates", "dashboard.css"));
+}
+
+/** Both usage records of one key (see dashboard/usageSummary). */
+async function readUsage(model: Model<any>, analytics: UsageAnalytics, keyId: unknown, now: Date) {
+  const [days, stored] = await Promise.all([
+    analytics.read(keyId, now),
+    // Deliberate: this field is hidden from ordinary reads of the key.
+    model.collection.findOne({ _id: keyId as any }, { projection: { usageAccounting: 1 } }),
+  ]);
+  const accounting = (stored?.usageAccounting ?? null) as UsageAccountingRecord | null;
+  return { days, accounting, options: analytics.options };
+}
+
+/** The "Usage" section, or "" when the records cannot be read. */
+async function fetchUsageSection(
+  model: Model<any>,
+  analytics: UsageAnalytics,
+  keyId: unknown,
+  page: {
+    days: unknown;
+    remaining: number;
+    endsAt: Date | null;
+    dashboardPath: string;
+    renewLink: string | null;
+    balanceCarriesOver: boolean;
+    minIntervalSeconds: number;
+  },
+): Promise<string> {
+  try {
+    const now = new Date();
+    const usage = await readUsage(model, analytics, keyId, now);
+    return renderUsageSection({
+      summary: summarizeUsage({ ...usage, range: parseUsageRange(page.days), now }),
+      forecast: forecastUsage({ ...usage, now, remaining: page.remaining, endsAt: page.endsAt }),
+      labels: analytics.options.labels,
+      dashboardPath: page.dashboardPath,
+      renewLink: page.renewLink,
+      balanceCarriesOver: page.balanceCarriesOver,
+      minIntervalSeconds: page.minIntervalSeconds,
+    });
+  } catch {
+    return ""; // never break the dashboard over its statistics
+  }
+}
+
 /** A filename the receipt download may carry; anything else is replaced. */
 const RECEIPT_DISPOSITION = /^attachment; filename="[A-Za-z0-9._-]{1,100}\.pdf"$/;
 
@@ -169,6 +221,13 @@ export interface ApiKeyMiddlewareOptions {
   usageExempt?: (req: Request, res: Response) => boolean;
   /** Optional internal debit accounting; does not change which responses cost a credit. */
   usageAccounting?: UsageAccountingOptions;
+  /**
+   * Per-key usage analytics (`createUsageAnalytics`): every call is counted by
+   * endpoint, outcome, country and response time, and the dashboard shows a
+   * "Usage" section with a CSV download. The application keeps the instance
+   * to `flush()` it before the process ends.
+   */
+  usageAnalytics?: UsageAnalytics;
   exposeDashboard?: boolean; // If true, expose a UI dashboard at dashboardPath
   dashboardPath?: string; // Path for the dashboard UI (default: "/dashboard")
   docsUrl?: string; // API documentation URL linked from the dashboard (default: "/docs")
@@ -207,6 +266,7 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
   const statsPath = options.statsEndpointPath || "/api-key-stats";
   const countOnly200 = options.countOnly200 ?? true; // Default to only counting 200 status
   const usageAccounting = configureUsageAccounting(options.usageAccounting);
+  const usageAnalytics = options.usageAnalytics;
   let lastDebitWarningAt = -Infinity;
   const exposeDashboard = options.exposeDashboard ?? false;
   const dashboardPath = options.dashboardPath || "/dashboard";
@@ -342,6 +402,9 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
       cookiePath: dashboardPath,
     };
 
+    // The stylesheet every dashboard page links to.
+    router.get(`${dashboardPath}/css`, (_req: Request, res: Response) => sendDashboardCss(res));
+
     // Login page (GET) - show login form or redirect to dashboard if already logged in
     router.get(`${dashboardPath}/login`, async (req: Request, res: Response) => {
       const sessionApiKey = await getSessionApiKey(req, sessionOptions);
@@ -456,7 +519,21 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
 
       // Compute additional dashboard metrics
       const computedData = computeDashboardData(dashboardData);
-      const [subscriptionSection, purchaseSection] = await Promise.all([
+      const [usageSection, subscriptionSection, purchaseSection] = await Promise.all([
+        usageAnalytics
+          ? fetchUsageSection(ApiKeyModel, usageAnalytics, apiKeyDoc._id, {
+              days: req.query.days,
+              remaining: computedData.remaining,
+              endsAt: computedData.renewalDate
+                ? new Date(computedData.renewalDate)
+                : keyExpiresAt instanceof Date ? keyExpiresAt : null,
+              dashboardPath,
+              renewLink: dashboardData.revoked ? null : buildRenewUrl(renewUrl, apiKey),
+              // Purchased requests stay on the key; a role quota refills instead.
+              balanceCarriesOver: !!dashboardData.hasPerKeyQuota,
+              minIntervalSeconds: dashboardData.roleInfo?.minIntervalSeconds ?? 2,
+            })
+          : Promise.resolve(""),
         subscriptionsEnabled
           ? fetchSubscriptionPanel(
               subscriptionApiBaseUrl,
@@ -473,6 +550,7 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
           ? fetchPurchaseHistory(subscriptionApiBaseUrl, subscriptionInternalSecret, apiKey, dashboardPath)
           : Promise.resolve(""),
       ]);
+      computedData.usageSection = usageSection;
       computedData.subscriptionSection = subscriptionSection;
       computedData.purchaseSection = purchaseSection;
 
@@ -481,6 +559,31 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
       res.setHeader("Cache-Control", "no-store");
       return res.send(renderDashboard(computedData, dashboardPath, docsUrl, renewUrl || undefined));
     });
+
+    if (usageAnalytics) {
+      // The same numbers per day and endpoint, for a spreadsheet.
+      router.get(`${dashboardPath}/usage.csv`, async (req: Request, res: Response) => {
+        const apiKey = (await getSessionApiKey(req, sessionOptions)) || req.header(headerName) || null;
+        const keyDoc = apiKey ? await ApiKeyModel.findOne({ key: apiKey }).select('_id') : null;
+        if (!keyDoc) return res.redirect(`${dashboardPath}/login`);
+        res.setHeader("Cache-Control", "no-store");
+        try {
+          const now = new Date();
+          const range = parseUsageRange(req.query.days);
+          const csv = usageCsv({ ...(await readUsage(ApiKeyModel, usageAnalytics, keyDoc._id, now)), range, now });
+          res.setHeader("Content-Type", "text/csv; charset=utf-8");
+          res.setHeader("Content-Disposition", `attachment; filename="usage-${range}-days-${now.toISOString().slice(0, 10)}.csv"`);
+          return res.send(csv);
+        } catch {
+          return res.status(503).type("html").send(renderErrorPage({
+            title: "Usage unavailable",
+            icon: "📊",
+            heading: "Usage unavailable",
+            message: "The usage file could not be prepared right now. Please try again in a minute.",
+          }));
+        }
+      });
+    }
 
     if (subscriptionsEnabled) {
       router.post(`${dashboardPath}/subscription/change`, async (req: Request, res: Response) => {
@@ -577,11 +680,7 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
   // Public status page - no authentication required
   if (exposeStatusPage) {
     // Serve CSS for status page
-    router.get(`${statusPagePath}/css`, (req: Request, res: Response) => {
-      const cssPath = require('path').join(__dirname, '..', 'dashboard', 'templates', 'dashboard.css');
-      res.setHeader('Content-Type', 'text/css');
-      res.sendFile(cssPath);
-    });
+    router.get(`${statusPagePath}/css`, (_req: Request, res: Response) => sendDashboardCss(res));
 
     router.get(statusPagePath, async (req: Request, res: Response) => {
       const roles = await RoleModel.find({}).lean();
@@ -609,6 +708,7 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
     while (true) {
       if (!keyDoc) return res.status(401).json({ error: "Invalid API key" });
       if (isKeyExpired(keyDoc, new Date())) {
+        usageAnalytics?.refuse(keyDoc._id, 'expired');
         return res.status(401).json({ error: "API key expired" });
       }
 
@@ -620,6 +720,7 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
 
       now = new Date();
       if (isKeyExpired(keyDoc, now)) {
+        usageAnalytics?.refuse(keyDoc._id, 'expired');
         return res.status(401).json({ error: "API key expired" });
       }
       // Preserve first-use initialization for all keys and rolling 30-day
@@ -665,6 +766,7 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
     // read the map between our check and our set.
     const lastInMemory = rateLimitMap.get(apiKey!);
     if (lastInMemory && (now.getTime() - lastInMemory) < minInterval * 1000) {
+      usageAnalytics?.refuse(keyDoc._id, 'rate');
       return res.status(429).json({ error: `Requests must be at least ${minInterval} seconds apart` });
     }
     rateLimitMap.set(apiKey!, now.getTime());
@@ -694,6 +796,7 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
       } else {
         rateLimitMap.delete(apiKey!);
       }
+      usageAnalytics?.refuse(keyDoc._id, 'rate');
       return res.status(429).json({ error: `Requests must be at least ${minInterval} seconds apart` });
     }
 
@@ -716,6 +819,7 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
     }
 
     if ((keyDoc.requestCountMonth ?? 0) >= monthlyCap) {
+      usageAnalytics?.refuse(keyDoc._id, 'quota');
       return res.status(429).json({ error: "Monthly quota exceeded" });
     }
 
@@ -726,7 +830,11 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
 
     // The response status decides billing exactly as before. Accounting, when
     // enabled, is part of that same atomic write, never a second operation.
-    res.once("finish", () => {
+    // Decided once, when the response has finished: the debit and the usage
+    // analytics read the same answer.
+    let charged: boolean | undefined;
+    const isCharged = (): boolean => {
+      if (charged !== undefined) return charged;
       let exempt = false;
       if (options.usageExempt) {
         try { exempt = options.usageExempt(req, res) === true; }
@@ -739,8 +847,12 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
           }
         }
       }
-      const shouldCount = !exempt && (countOnly200 ? res.statusCode === 200 : true);
-      if (shouldCount) {
+      charged = !exempt && (countOnly200 ? res.statusCode === 200 : true);
+      return charged;
+    };
+    usageAnalytics?.watch(req, res, keyDoc._id, isCharged);
+    res.once("finish", () => {
+      if (isCharged()) {
         const completedAt = new Date();
         const category = usageAccounting ? usageCategory(usageAccounting, req, res) : 'unknown';
         void persistUsageDebit(ApiKeyModel, apiKey!, usageAccounting, category, completedAt).then((outcome) => {

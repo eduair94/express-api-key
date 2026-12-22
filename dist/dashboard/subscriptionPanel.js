@@ -7,6 +7,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.parseSubscriptionStatus = parseSubscriptionStatus;
 exports.renderSubscriptionPanel = renderSubscriptionPanel;
+const html_1 = require("./html");
 const DEFAULT_BOUNDS = { min: 50000, step: 50000 };
 function parseBounds(v) {
     if (!v || typeof v !== 'object' || Array.isArray(v))
@@ -45,27 +46,14 @@ function parseSubscriptionStatus(json) {
     }
     return null;
 }
-function esc(s) {
-    return s.replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[m]));
-}
+const esc = html_1.escapeHtml;
+const money = html_1.formatMoney;
+const d = html_1.formatUtcDate;
 function n(x) {
     const v = Number(x);
     return Number.isFinite(v) ? v.toLocaleString('en-US') : '—';
 }
-function money(x) {
-    const v = Number(x);
-    return Number.isFinite(v) ? `$${v.toFixed(2)}` : '—';
-}
-/** "October 13, 2026" — in UTC, the clock the subscription service keeps. */
-function d(x) {
-    if (!x)
-        return '—';
-    const dt = new Date(x);
-    return isNaN(dt.getTime())
-        ? '—'
-        : dt.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
-}
-const CARD = 'bg-white dark:bg-slate-800 rounded-xl p-6 border border-slate-200 dark:border-slate-700 mb-6 animate-fade-in';
+const CARD = html_1.CARD_CLASS;
 const BUTTON_PRIMARY = 'inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium transition-colors focus-ring';
 const ICON = `<div class="p-3 bg-slate-100 dark:bg-slate-700 rounded-xl flex-shrink-0">
         <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6 text-indigo-500" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">

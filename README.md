@@ -159,6 +159,30 @@ already does. `npm run test:usage` exercises MongoDB 8.2.6 locally with Mongoose
 `npm run test:quota-reset` uses the same matrix for deterministic reset races,
 concurrent renewals, expiration changes and legacy null/missing fields.
 
+### 5. Usage analytics on the dashboard (optional)
+
+```typescript
+const usage = createUsageAnalytics(mongoose, {
+  // A label from a fixed set. Never a raw path: it becomes a stored field name.
+  endpoint: (req) => (req.path.startsWith('/number/') ? 'GET /number/{number}' : undefined),
+  // What only your application knows about the answer (all optional).
+  details: (req, res) => ({ source: 'live', positive: 1, region: 'UY' }),
+  labels: { positive: 'On WhatsApp', items: 'numbers' },
+});
+app.use(createApiKeyMiddlewareWithConnection(mongoose, { exposeDashboard: true, usageAnalytics: usage }));
+process.once('SIGTERM', () => usage.close().finally(() => process.exit(0)));
+```
+
+The dashboard gets a "Usage" section (`?days=7|30|90`) and `<dashboardPath>/usage.csv`: calls and
+charges per day and endpoint, not-found and failed answers, response times, stored or live source,
+verdicts per country, busiest hours, refused calls, and how long the balance lasts at the current pace.
+
+Counters are added up in memory and written every 5 s, one document per key and UTC day, to
+`apikey_usage_daily` (kept 190 days). It is reporting, not billing: a crash can lose the last seconds,
+and a failed write is dropped, never retried. No path, parameter or key is stored. With
+`usageAccounting` also on, `accountingCategory` / `accountingLabel` map its categories to endpoint
+labels, so charges recorded before analytics was enabled are shown as well.
+
 ## CLI Usage
 
 This package provides a CLI for managing roles and generating API keys.

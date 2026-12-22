@@ -7,9 +7,13 @@ exports.createApiKeyMiddlewareWithConnection = createApiKeyMiddlewareWithConnect
 exports.createRenewalFunction = createRenewalFunction;
 const cookie_parser_1 = __importDefault(require("cookie-parser"));
 const express_1 = require("express");
+const path_1 = require("path");
 const dashboard_1 = require("../dashboard");
 const renewLinks_1 = require("../dashboard/renewLinks");
+const purchaseHistory_1 = require("../dashboard/purchaseHistory");
 const subscriptionPanel_1 = require("../dashboard/subscriptionPanel");
+const usageSection_1 = require("../dashboard/usageSection");
+const usageSummary_1 = require("../dashboard/usageSummary");
 const ApiKey_1 = require("../models/ApiKey");
 const Role_1 = require("../models/Role");
 const usageAccounting_1 = require("../usageAccounting");
@@ -35,30 +39,104 @@ function observedQuotaField(keyDoc, field) {
     // expiration, whereas a missing daysValid hydrates to the 30-day default.
     return value === null ? { $eq: null, $exists: true } : value;
 }
+/**
+ * One server-side call to the subscription service on behalf of a signed-in
+ * key: the shared secret and the key in headers, a hard timeout. null on a
+ * network error or timeout; the caller reads the response (body included)
+ * before `done()` clears the timer.
+ */
+async function subscriptionServiceCall(baseUrl, internalSecret, apiKey, path, timeoutMs, init = {}) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    const done = () => clearTimeout(timeout);
+    try {
+        const res = await fetch(`${baseUrl}${path}`, {
+            method: init.method || "GET",
+            headers: {
+                ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}),
+                "x-internal-secret": internalSecret,
+                "x-api-key": apiKey,
+            },
+            ...(init.body !== undefined ? { body: init.body } : {}),
+            signal: controller.signal,
+        });
+        return { res, done };
+    }
+    catch (_a) {
+        return { res: null, done };
+    }
+}
 async function fetchSubscriptionPanel(baseUrl, internalSecret, apiKey, dashboardPath, 
 /** Checkout link that starts auto-renew for this key; null = none configured. */
 autoRenewUrl) {
     if (!baseUrl)
         return "";
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
+    const { res, done } = await subscriptionServiceCall(baseUrl, internalSecret, apiKey, "/api/subscription/status", 5000);
     try {
-        const res = await fetch(`${baseUrl}/api/subscription/status`, {
-            method: "GET",
-            headers: { "x-internal-secret": internalSecret, "x-api-key": apiKey },
-            signal: controller.signal,
-        });
-        if (!res.ok)
+        if (!res || !res.ok)
             return "";
         return (0, subscriptionPanel_1.renderSubscriptionPanel)((0, subscriptionPanel_1.parseSubscriptionStatus)(await res.json()), dashboardPath, autoRenewUrl);
     }
     catch (_a) {
-        return ""; // network error, timeout/abort, or bad JSON — never break the dashboard
+        return ""; // timeout/abort while reading, or bad JSON — never break the dashboard
     }
     finally {
-        clearTimeout(timeout);
+        done();
     }
 }
+/** The "Purchases" section, or "" when the service cannot say. */
+async function fetchPurchaseHistory(baseUrl, internalSecret, apiKey, dashboardPath) {
+    if (!baseUrl)
+        return "";
+    const { res, done } = await subscriptionServiceCall(baseUrl, internalSecret, apiKey, "/api/purchases", 5000);
+    try {
+        if (!res || !res.ok)
+            return "";
+        return (0, purchaseHistory_1.renderPurchaseHistory)((0, purchaseHistory_1.parsePurchaseHistory)(await res.json()), dashboardPath);
+    }
+    catch (_a) {
+        return "";
+    }
+    finally {
+        done();
+    }
+}
+function sendDashboardCss(res) {
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.sendFile((0, path_1.join)(__dirname, "..", "dashboard", "templates", "dashboard.css"));
+}
+/** Both usage records of one key (see dashboard/usageSummary). */
+async function readUsage(model, analytics, keyId, now) {
+    var _a;
+    const [days, stored] = await Promise.all([
+        analytics.read(keyId, now),
+        // Deliberate: this field is hidden from ordinary reads of the key.
+        model.collection.findOne({ _id: keyId }, { projection: { usageAccounting: 1 } }),
+    ]);
+    const accounting = ((_a = stored === null || stored === void 0 ? void 0 : stored.usageAccounting) !== null && _a !== void 0 ? _a : null);
+    return { days, accounting, options: analytics.options };
+}
+/** The "Usage" section, or "" when the records cannot be read. */
+async function fetchUsageSection(model, analytics, keyId, page) {
+    try {
+        const now = new Date();
+        const usage = await readUsage(model, analytics, keyId, now);
+        return (0, usageSection_1.renderUsageSection)({
+            summary: (0, usageSummary_1.summarizeUsage)({ ...usage, range: (0, usageSummary_1.parseUsageRange)(page.days), now }),
+            forecast: (0, usageSummary_1.forecastUsage)({ ...usage, now, remaining: page.remaining, endsAt: page.endsAt }),
+            labels: analytics.options.labels,
+            dashboardPath: page.dashboardPath,
+            renewLink: page.renewLink,
+            balanceCarriesOver: page.balanceCarriesOver,
+            minIntervalSeconds: page.minIntervalSeconds,
+        });
+    }
+    catch (_a) {
+        return ""; // never break the dashboard over its statistics
+    }
+}
+/** A filename the receipt download may carry; anything else is replaced. */
+const RECEIPT_DISPOSITION = /^attachment; filename="[A-Za-z0-9._-]{1,100}\.pdf"$/;
 /**
  * In-memory rate limit map: apiKey → last accepted request timestamp (ms).
  *
@@ -71,7 +149,7 @@ autoRenewUrl) {
  */
 const rateLimitMap = new Map();
 function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
-    var _a, _b, _c, _d, _e, _f;
+    var _a, _b, _c, _d, _e, _f, _g;
     const ApiKeyModel = getOrCreateModel(mongoose, "ApiKey", ApiKey_1.ApiKeySchema);
     const RoleModel = getOrCreateModel(mongoose, "Role", Role_1.RoleSchema);
     const headerName = options.headerName || "x-api-key";
@@ -79,6 +157,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
     const statsPath = options.statsEndpointPath || "/api-key-stats";
     const countOnly200 = (_b = options.countOnly200) !== null && _b !== void 0 ? _b : true; // Default to only counting 200 status
     const usageAccounting = (0, usageAccounting_1.configureUsageAccounting)(options.usageAccounting);
+    const usageAnalytics = options.usageAnalytics;
     let lastDebitWarningAt = -Infinity;
     const exposeDashboard = (_c = options.exposeDashboard) !== null && _c !== void 0 ? _c : false;
     const dashboardPath = options.dashboardPath || "/dashboard";
@@ -89,6 +168,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
     const subscriptionsEnabled = (_f = options.subscriptionsEnabled) !== null && _f !== void 0 ? _f : false;
     const subscriptionApiBaseUrl = (options.subscriptionApiBaseUrl || "").replace(/\/+$/, "");
     const subscriptionInternalSecret = options.subscriptionInternalSecret || "";
+    const purchaseHistoryEnabled = ((_g = options.purchaseHistoryEnabled) !== null && _g !== void 0 ? _g : true) && !!subscriptionApiBaseUrl;
     const renewUrl = options.renewUrl || "";
     if (renewUrl && !(0, renewLinks_1.buildRenewUrl)(renewUrl, "probe")) {
         console.warn("[express-api-key] renewUrl is not an http(s) URL — the dashboard shows no renewal links.");
@@ -190,6 +270,8 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
             sessionExpiry,
             cookiePath: dashboardPath,
         };
+        // The stylesheet every dashboard page links to.
+        router.get(`${dashboardPath}/css`, (_req, res) => sendDashboardCss(res));
         // Login page (GET) - show login form or redirect to dashboard if already logged in
         router.get(`${dashboardPath}/login`, async (req, res) => {
             const sessionApiKey = await (0, dashboard_1.getSessionApiKey)(req, sessionOptions);
@@ -234,7 +316,8 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
         });
         // Main dashboard route - requires valid session
         router.get(dashboardPath, async (req, res) => {
-            var _a, _b, _c, _d, _e, _f, _g;
+            var _a;
+            var _b, _c, _d, _e, _f, _g, _h, _j;
             // Check for session-based authentication first
             let apiKey = await (0, dashboard_1.getSessionApiKey)(req, sessionOptions);
             // Fallback to header-based auth for API clients
@@ -271,18 +354,18 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
             const dashboardData = {
                 key: apiKeyDoc.key,
                 role: apiKeyDoc.role,
-                requestCountMonth: (_a = apiKeyDoc.requestCountMonth) !== null && _a !== void 0 ? _a : null,
-                requestCountStart: (_b = apiKeyDoc.requestCountStart) !== null && _b !== void 0 ? _b : null,
-                lastUsedAt: (_c = apiKeyDoc.lastUsedAt) !== null && _c !== void 0 ? _c : null,
+                requestCountMonth: (_b = apiKeyDoc.requestCountMonth) !== null && _b !== void 0 ? _b : null,
+                requestCountStart: (_c = apiKeyDoc.requestCountStart) !== null && _c !== void 0 ? _c : null,
+                lastUsedAt: (_d = apiKeyDoc.lastUsedAt) !== null && _d !== void 0 ? _d : null,
                 keyExpiresAt,
                 roleInfo: roleData ? {
                     name: roleData.name,
-                    maxMonthlyUsage: (_d = apiKeyDoc.maxMonthlyUsage) !== null && _d !== void 0 ? _d : roleData.maxMonthlyUsage,
-                    minIntervalSeconds: (_e = apiKeyDoc.minIntervalSeconds) !== null && _e !== void 0 ? _e : roleData.minIntervalSeconds,
+                    maxMonthlyUsage: (_e = apiKeyDoc.maxMonthlyUsage) !== null && _e !== void 0 ? _e : roleData.maxMonthlyUsage,
+                    minIntervalSeconds: (_f = apiKeyDoc.minIntervalSeconds) !== null && _f !== void 0 ? _f : roleData.minIntervalSeconds,
                     allowedEndpoints: roleData.allowedEndpoints,
                 } : null,
-                daysValid: (_f = apiKeyDoc.daysValid) !== null && _f !== void 0 ? _f : null,
-                createdAt: (_g = apiKeyDoc.createdAt) !== null && _g !== void 0 ? _g : null,
+                daysValid: (_g = apiKeyDoc.daysValid) !== null && _g !== void 0 ? _g : null,
+                createdAt: (_h = apiKeyDoc.createdAt) !== null && _h !== void 0 ? _h : null,
                 hasPerKeyQuota: !!apiKeyDoc.maxMonthlyUsage,
                 // `active: false` = revoked by the application (refunded, charged
                 // back). Not a field this package declares or enforces; read as stored.
@@ -290,38 +373,75 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
             };
             // Compute additional dashboard metrics
             const computedData = (0, dashboard_1.computeDashboardData)(dashboardData);
-            if (subscriptionsEnabled) {
-                computedData.subscriptionSection = await fetchSubscriptionPanel(subscriptionApiBaseUrl, subscriptionInternalSecret, apiKey, dashboardPath, 
-                // Nothing is sold on a revoked key: no "Turn on auto-renew".
-                dashboardData.revoked
-                    ? null
-                    : (0, renewLinks_1.buildRenewUrl)(renewUrl, apiKey, { autoRenew: true, src: "dashboard_autorenew" }));
-            }
+            const [usageSection, subscriptionSection, purchaseSection] = await Promise.all([
+                usageAnalytics
+                    ? fetchUsageSection(ApiKeyModel, usageAnalytics, apiKeyDoc._id, {
+                        days: req.query.days,
+                        remaining: computedData.remaining,
+                        endsAt: computedData.renewalDate
+                            ? new Date(computedData.renewalDate)
+                            : keyExpiresAt instanceof Date ? keyExpiresAt : null,
+                        dashboardPath,
+                        renewLink: dashboardData.revoked ? null : (0, renewLinks_1.buildRenewUrl)(renewUrl, apiKey),
+                        // Purchased requests stay on the key; a role quota refills instead.
+                        balanceCarriesOver: !!dashboardData.hasPerKeyQuota,
+                        minIntervalSeconds: (_j = (_a = dashboardData.roleInfo) === null || _a === void 0 ? void 0 : _a.minIntervalSeconds) !== null && _j !== void 0 ? _j : 2,
+                    })
+                    : Promise.resolve(""),
+                subscriptionsEnabled
+                    ? fetchSubscriptionPanel(subscriptionApiBaseUrl, subscriptionInternalSecret, apiKey, dashboardPath, 
+                    // Nothing is sold on a revoked key: no "Turn on auto-renew".
+                    dashboardData.revoked
+                        ? null
+                        : (0, renewLinks_1.buildRenewUrl)(renewUrl, apiKey, { autoRenew: true, src: "dashboard_autorenew" }))
+                    : Promise.resolve(""),
+                purchaseHistoryEnabled
+                    ? fetchPurchaseHistory(subscriptionApiBaseUrl, subscriptionInternalSecret, apiKey, dashboardPath)
+                    : Promise.resolve(""),
+            ]);
+            computedData.usageSection = usageSection;
+            computedData.subscriptionSection = subscriptionSection;
+            computedData.purchaseSection = purchaseSection;
             res.setHeader("Content-Type", "text/html");
             // The page holds the key itself: never cached, never stored by a proxy.
             res.setHeader("Cache-Control", "no-store");
             return res.send((0, dashboard_1.renderDashboard)(computedData, dashboardPath, docsUrl, renewUrl || undefined));
         });
+        if (usageAnalytics) {
+            // The same numbers per day and endpoint, for a spreadsheet.
+            router.get(`${dashboardPath}/usage.csv`, async (req, res) => {
+                const apiKey = (await (0, dashboard_1.getSessionApiKey)(req, sessionOptions)) || req.header(headerName) || null;
+                const keyDoc = apiKey ? await ApiKeyModel.findOne({ key: apiKey }).select('_id') : null;
+                if (!keyDoc)
+                    return res.redirect(`${dashboardPath}/login`);
+                res.setHeader("Cache-Control", "no-store");
+                try {
+                    const now = new Date();
+                    const range = (0, usageSummary_1.parseUsageRange)(req.query.days);
+                    const csv = (0, usageSummary_1.usageCsv)({ ...(await readUsage(ApiKeyModel, usageAnalytics, keyDoc._id, now)), range, now });
+                    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+                    res.setHeader("Content-Disposition", `attachment; filename="usage-${range}-days-${now.toISOString().slice(0, 10)}.csv"`);
+                    return res.send(csv);
+                }
+                catch (_a) {
+                    return res.status(503).type("html").send((0, dashboard_1.renderErrorPage)({
+                        title: "Usage unavailable",
+                        icon: "📊",
+                        heading: "Usage unavailable",
+                        message: "The usage file could not be prepared right now. Please try again in a minute.",
+                    }));
+                }
+            });
+        }
         if (subscriptionsEnabled) {
             router.post(`${dashboardPath}/subscription/change`, async (req, res) => {
                 var _a;
                 const apiKey = await (0, dashboard_1.getSessionApiKey)(req, sessionOptions);
                 if (!apiKey)
                     return res.redirect(`${dashboardPath}/login`);
-                const controller = new AbortController();
-                const timeout = setTimeout(() => controller.abort(), 10000);
+                const { res: r, done } = await subscriptionServiceCall(subscriptionApiBaseUrl, subscriptionInternalSecret, apiKey, "/api/subscription/change", 10000, { method: "POST", body: JSON.stringify({ requestsAmount: Number((_a = req.body) === null || _a === void 0 ? void 0 : _a.requestsAmount) }) });
                 try {
-                    const r = await fetch(`${subscriptionApiBaseUrl}/api/subscription/change`, {
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json",
-                            "x-internal-secret": subscriptionInternalSecret,
-                            "x-api-key": apiKey,
-                        },
-                        body: JSON.stringify({ requestsAmount: Number((_a = req.body) === null || _a === void 0 ? void 0 : _a.requestsAmount) }),
-                        signal: controller.signal,
-                    });
-                    const j = (await r.json());
+                    const j = r ? (await r.json()) : null;
                     // Price increases require PayPal re-approval: send the buyer there.
                     if (j && j.approveUrl)
                         return res.redirect(j.approveUrl);
@@ -330,7 +450,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
                     // fall through to dashboard
                 }
                 finally {
-                    clearTimeout(timeout);
+                    done();
                 }
                 return res.redirect(dashboardPath);
             });
@@ -338,38 +458,60 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
                 const apiKey = await (0, dashboard_1.getSessionApiKey)(req, sessionOptions);
                 if (!apiKey)
                     return res.redirect(`${dashboardPath}/login`);
-                const controller = new AbortController();
-                const timeout = setTimeout(() => controller.abort(), 10000);
+                // A failure is ignored: the webhook applies grace; the user can retry.
+                const { done } = await subscriptionServiceCall(subscriptionApiBaseUrl, subscriptionInternalSecret, apiKey, "/api/subscription/cancel", 10000, { method: "POST", body: "{}" });
+                done();
+                return res.redirect(dashboardPath);
+            });
+        }
+        if (purchaseHistoryEnabled) {
+            // One purchase's PDF receipt, fetched for the signed-in key only.
+            router.get(`${dashboardPath}/receipts/:invoiceId`, async (req, res) => {
+                const apiKey = (await (0, dashboard_1.getSessionApiKey)(req, sessionOptions)) || req.header(headerName) || null;
+                if (!apiKey)
+                    return res.redirect(`${dashboardPath}/login`);
+                res.setHeader("Cache-Control", "no-store");
+                const invoiceId = String(req.params.invoiceId || "");
+                const failure = (status, heading, message) => res
+                    .status(status)
+                    .type("html")
+                    .send((0, dashboard_1.renderErrorPage)({ title: heading, icon: "🧾", heading, message }));
+                const notFound = () => failure(404, "Receipt not found", "This key has no payment with that receipt number.");
+                if (!purchaseHistory_1.RECEIPT_ID.test(invoiceId))
+                    return notFound();
+                const { res: upstream, done } = await subscriptionServiceCall(subscriptionApiBaseUrl, subscriptionInternalSecret, apiKey, `/api/purchases/${encodeURIComponent(invoiceId)}/receipt`, 15000);
                 try {
-                    await fetch(`${subscriptionApiBaseUrl}/api/subscription/cancel`, {
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json",
-                            "x-internal-secret": subscriptionInternalSecret,
-                            "x-api-key": apiKey,
-                        },
-                        body: "{}",
-                        signal: controller.signal,
-                    });
+                    if (upstream && upstream.status === 404)
+                        return notFound();
+                    // The service does not know this key at all (an internal or legacy
+                    // key it never sold): retrying cannot help, so say so.
+                    if (upstream && (upstream.status === 401 || upstream.status === 403)) {
+                        return failure(404, "No receipts for this key", "Receipts are available for keys bought through checkout.");
+                    }
+                    const type = (upstream === null || upstream === void 0 ? void 0 : upstream.headers.get("content-type")) || "";
+                    if (!upstream || !upstream.ok || !type.startsWith("application/pdf")) {
+                        return failure(502, "Receipt unavailable", "The receipt could not be prepared right now. Please try again in a minute.");
+                    }
+                    const pdf = Buffer.from(await upstream.arrayBuffer());
+                    const disposition = upstream.headers.get("content-disposition") || "";
+                    res.setHeader("Content-Type", "application/pdf");
+                    res.setHeader("Content-Disposition", RECEIPT_DISPOSITION.test(disposition) ? disposition : 'attachment; filename="receipt.pdf"');
+                    res.setHeader("X-Content-Type-Options", "nosniff");
+                    return res.send(pdf);
                 }
                 catch (_a) {
-                    // ignore — webhook applies grace; user can retry
+                    return failure(502, "Receipt unavailable", "The receipt could not be prepared right now. Please try again in a minute.");
                 }
                 finally {
-                    clearTimeout(timeout);
+                    done();
                 }
-                return res.redirect(dashboardPath);
             });
         }
     }
     // Public status page - no authentication required
     if (exposeStatusPage) {
         // Serve CSS for status page
-        router.get(`${statusPagePath}/css`, (req, res) => {
-            const cssPath = require('path').join(__dirname, '..', 'dashboard', 'templates', 'dashboard.css');
-            res.setHeader('Content-Type', 'text/css');
-            res.sendFile(cssPath);
-        });
+        router.get(`${statusPagePath}/css`, (_req, res) => sendDashboardCss(res));
         router.get(statusPagePath, async (req, res) => {
             const roles = await RoleModel.find({}).lean();
             res.setHeader("Content-Type", "text/html");
@@ -395,6 +537,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
             if (!keyDoc)
                 return res.status(401).json({ error: "Invalid API key" });
             if (isKeyExpired(keyDoc, new Date())) {
+                usageAnalytics === null || usageAnalytics === void 0 ? void 0 : usageAnalytics.refuse(keyDoc._id, 'expired');
                 return res.status(401).json({ error: "API key expired" });
             }
             roleConfig = {};
@@ -405,6 +548,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
             }
             now = new Date();
             if (isKeyExpired(keyDoc, now)) {
+                usageAnalytics === null || usageAnalytics === void 0 ? void 0 : usageAnalytics.refuse(keyDoc._id, 'expired');
                 return res.status(401).json({ error: "API key expired" });
             }
             // Preserve first-use initialization for all keys and rolling 30-day
@@ -442,6 +586,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
         // read the map between our check and our set.
         const lastInMemory = rateLimitMap.get(apiKey);
         if (lastInMemory && (now.getTime() - lastInMemory) < minInterval * 1000) {
+            usageAnalytics === null || usageAnalytics === void 0 ? void 0 : usageAnalytics.refuse(keyDoc._id, 'rate');
             return res.status(429).json({ error: `Requests must be at least ${minInterval} seconds apart` });
         }
         rateLimitMap.set(apiKey, now.getTime());
@@ -467,6 +612,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
             else {
                 rateLimitMap.delete(apiKey);
             }
+            usageAnalytics === null || usageAnalytics === void 0 ? void 0 : usageAnalytics.refuse(keyDoc._id, 'rate');
             return res.status(429).json({ error: `Requests must be at least ${minInterval} seconds apart` });
         }
         // Monthly cap (per-key override > role config > default 10k)
@@ -485,6 +631,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
             res.setHeader("x-ratelimit-requests-reset", String(resetSecondsHeader));
         }
         if (((_d = keyDoc.requestCountMonth) !== null && _d !== void 0 ? _d : 0) >= monthlyCap) {
+            usageAnalytics === null || usageAnalytics === void 0 ? void 0 : usageAnalytics.refuse(keyDoc._id, 'quota');
             return res.status(429).json({ error: "Monthly quota exceeded" });
         }
         // Endpoint authorization can be handled by route-level middleware (see allowRoles)
@@ -492,7 +639,12 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
         req.apiKeyDoc = keyDoc;
         // The response status decides billing exactly as before. Accounting, when
         // enabled, is part of that same atomic write, never a second operation.
-        res.once("finish", () => {
+        // Decided once, when the response has finished: the debit and the usage
+        // analytics read the same answer.
+        let charged;
+        const isCharged = () => {
+            if (charged !== undefined)
+                return charged;
             let exempt = false;
             if (options.usageExempt) {
                 try {
@@ -507,8 +659,12 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
                     }
                 }
             }
-            const shouldCount = !exempt && (countOnly200 ? res.statusCode === 200 : true);
-            if (shouldCount) {
+            charged = !exempt && (countOnly200 ? res.statusCode === 200 : true);
+            return charged;
+        };
+        usageAnalytics === null || usageAnalytics === void 0 ? void 0 : usageAnalytics.watch(req, res, keyDoc._id, isCharged);
+        res.once("finish", () => {
+            if (isCharged()) {
                 const completedAt = new Date();
                 const category = usageAccounting ? (0, usageAccounting_1.usageCategory)(usageAccounting, req, res) : 'unknown';
                 void (0, usageAccounting_1.persistUsageDebit)(ApiKeyModel, apiKey, usageAccounting, category, completedAt).then((outcome) => {
