@@ -241,7 +241,7 @@ npx api_key_express genkeys premium 30 10
 - `401 { error: 'API key missing' }`
 - `401 { error: 'Invalid API key' }`
 - `401 { error: 'API key expired' }`
-- `429 { error: 'Requests must be at least X seconds apart' }`
+- `429 { error: 'Requests must be at least X seconds apart', retryAfterMs }` with a `Retry-After` header
 - `429 { error: 'Monthly quota exceeded' }`
 - `401 { error: 'Endpoint not allowed for your role' }`
 - `401 { error: 'Insufficient permissions' }`
@@ -364,7 +364,7 @@ app.get('/protected', (req, res) => {
 - `401 { error: 'API key missing' }`
 - `401 { error: 'Invalid API key' }`
 - `401 { error: 'API key expired' }`
-- `429 { error: 'Requests must be at least X seconds apart' }`
+- `429 { error: 'Requests must be at least X seconds apart', retryAfterMs }` with a `Retry-After` header
 - `429 { error: 'Monthly quota exceeded' }`
 - `401 { error: 'Endpoint not allowed for your role' }`
 - `401 { error: 'Insufficient permissions' }`

@@ -8,6 +8,7 @@ exports.ApiKeySchema = new mongoose_1.Schema({
     createdAt: { type: Date, default: Date.now },
     daysValid: { type: Number, default: 30 }, // Default to 30 days
     lastUsedAt: { type: Date },
+    nextSlotAt: { type: Date },
     requestCountMonth: { type: Number, default: 0 },
     requestCountStart: { type: Date },
     // Internal, bounded aggregates. No defaults: opt-out keys stay untouched.
