@@ -17,6 +17,7 @@ const usageSummary_1 = require("../dashboard/usageSummary");
 const ApiKey_1 = require("../models/ApiKey");
 const Role_1 = require("../models/Role");
 const usageAccounting_1 = require("../usageAccounting");
+const pacing_1 = require("./pacing");
 function getOrCreateModel(mongoose, name, schema) {
     return mongoose.models[name] || mongoose.model(name, schema);
 }
@@ -138,7 +139,7 @@ async function fetchUsageSection(model, analytics, keyId, page) {
 /** A filename the receipt download may carry; anything else is replaced. */
 const RECEIPT_DISPOSITION = /^attachment; filename="[A-Za-z0-9._-]{1,100}\.pdf"$/;
 /**
- * In-memory rate limit map: apiKey → last accepted request timestamp (ms).
+ * In-memory pacing map: apiKey → its next free slot (epoch ms, see pacing.ts).
  *
  * Because Node.js executes synchronous code on a single thread, checking
  * and setting this map is atomic — no two concurrent requests can both
@@ -147,7 +148,7 @@ const RECEIPT_DISPOSITION = /^attachment; filename="[A-Za-z0-9._-]{1,100}\.pdf"$
  *
  * Memory is bounded by the number of unique API keys (one number per key).
  */
-const rateLimitMap = new Map();
+const nextSlotMap = new Map();
 function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
     var _a, _b, _c, _d, _e, _f, _g;
     const ApiKeyModel = getOrCreateModel(mongoose, "ApiKey", ApiKey_1.ApiKeySchema);
@@ -580,40 +581,46 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
         }
         // Minimum interval between requests (per-key override > role config > default 2s)
         const minInterval = (_a = keyDoc.minIntervalSeconds) !== null && _a !== void 0 ? _a : (typeof roleConfig.minIntervalSeconds === "number" ? roleConfig.minIntervalSeconds : 2);
-        // --- In-memory rate limit (Option B) ---
+        const minIntervalMs = minInterval * 1000;
+        const tooFast = (waitMs) => {
+            usageAnalytics === null || usageAnalytics === void 0 ? void 0 : usageAnalytics.refuse(keyDoc._id, 'rate');
+            const retryAfterMs = Math.max(1, Math.ceil(waitMs));
+            res.setHeader("Retry-After", String(Math.ceil(retryAfterMs / 1000)));
+            return res.status(429).json({
+                error: `Requests must be at least ${minInterval} seconds apart`,
+                retryAfterMs,
+            });
+        };
+        // --- In-memory pacing ---
         // Synchronous check + set: immune to TOCTOU because Node.js is
         // single-threaded for synchronous code — no concurrent request can
         // read the map between our check and our set.
-        const lastInMemory = rateLimitMap.get(apiKey);
-        if (lastInMemory && (now.getTime() - lastInMemory) < minInterval * 1000) {
-            usageAnalytics === null || usageAnalytics === void 0 ? void 0 : usageAnalytics.refuse(keyDoc._id, 'rate');
-            return res.status(429).json({ error: `Requests must be at least ${minInterval} seconds apart` });
-        }
-        rateLimitMap.set(apiKey, now.getTime());
-        // --- Atomic DB rate limit (Option A) ---
+        const slotInMemory = nextSlotMap.get(apiKey);
+        const decision = (0, pacing_1.pace)(slotInMemory, now.getTime(), minIntervalMs);
+        if (!decision.allowed)
+            return tooFast(decision.waitMs);
+        nextSlotMap.set(apiKey, decision.nextSlot);
+        // --- Atomic pacing in the database ---
         // Even though the in-memory check covers single-process deployments,
         // this atomic findOneAndUpdate protects multi-process / cluster setups
-        // where separate Node.js processes don't share memory.
-        const minIntervalMs = minInterval * 1000;
-        const earliestAllowed = new Date(now.getTime() - minIntervalMs);
-        const rateLimitResult = await ApiKeyModel.findOneAndUpdate({
-            key: apiKey,
-            $or: [
-                { lastUsedAt: { $exists: false } },
-                { lastUsedAt: null },
-                { lastUsedAt: { $lte: earliestAllowed } },
-            ],
-        }, { $set: { lastUsedAt: now } }, { returnDocument: "after", projection: { _id: 1 } });
-        if (!rateLimitResult) {
-            // Revert in-memory timestamp so the next request re-checks cleanly
-            if (lastInMemory !== undefined) {
-                rateLimitMap.set(apiKey, lastInMemory);
-            }
-            else {
-                rateLimitMap.delete(apiKey);
-            }
-            usageAnalytics === null || usageAnalytics === void 0 ? void 0 : usageAnalytics.refuse(keyDoc._id, 'rate');
-            return res.status(429).json({ error: `Requests must be at least ${minInterval} seconds apart` });
+        // where separate Node.js processes don't share memory. Same rule as
+        // pace(): the slot may be used early, and booking it moves it one
+        // interval on from itself, not from now.
+        const latestSlotAllowed = new Date(now.getTime() + (0, pacing_1.paceToleranceMs)(minIntervalMs));
+        const slotFilter = minIntervalMs > 0
+            ? { $or: [{ nextSlotAt: null }, { nextSlotAt: { $lte: latestSlotAllowed } }] }
+            : {};
+        const booked = await ApiKeyModel.findOneAndUpdate({ key: apiKey, ...slotFilter }, [{ $set: {
+                    lastUsedAt: now,
+                    nextSlotAt: { $add: [{ $max: ['$nextSlotAt', now] }, minIntervalMs] },
+                } }], { returnDocument: "after", updatePipeline: true, projection: { _id: 1 } });
+        if (!booked) {
+            // Give the slot back, so the next request re-checks cleanly.
+            if (slotInMemory !== undefined)
+                nextSlotMap.set(apiKey, slotInMemory);
+            else
+                nextSlotMap.delete(apiKey);
+            return tooFast(minIntervalMs);
         }
         // Monthly cap (per-key override > role config > default 10k)
         const monthlyCap = (_b = keyDoc.maxMonthlyUsage) !== null && _b !== void 0 ? _b : (typeof roleConfig.maxMonthlyUsage === "number" ? roleConfig.maxMonthlyUsage : 10000);

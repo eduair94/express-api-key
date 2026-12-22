@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.11.0] - 2026-12-22
+### Fixed
+- A client sending exactly at its rate is no longer refused because one call arrived a little late and
+  the next on time (7 of 16 calls at 2 per second in a measured run). Each key keeps a schedule
+  (`nextSlotAt`), and a call may use its slot early by half an interval, or 250 ms if that is more. The
+  average rate of a key is unchanged.
+- The theme and show-key buttons of the dashboard login have a name for screen readers.
+
+### Added
+- The "too fast" 429 says how long to wait: `Retry-After` (seconds) and `retryAfterMs` in the body.
+
 ## [1.10.1] - 2026-12-22
 ### Fixed
 - Usage section on phones and tablets: the endpoint table no longer scrolls sideways; not found, failed

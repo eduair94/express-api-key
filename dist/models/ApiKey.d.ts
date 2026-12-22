@@ -6,6 +6,7 @@ export interface IApiKey extends Document {
     createdAt: Date;
     daysValid: number;
     lastUsedAt?: Date;
+    nextSlotAt?: Date;
     requestCountMonth: number;
     requestCountStart?: Date;
     usageAccounting?: UsageAccountingRecord;
@@ -68,6 +69,15 @@ export declare const ApiKeySchema: Schema<IApiKey, import("mongoose").Model<IApi
         id: string;
     }>> | undefined;
     lastUsedAt?: import("mongoose").SchemaDefinitionProperty<Date | undefined, IApiKey, Document<unknown, {}, IApiKey, {
+        id: string;
+    }, import("mongoose").DefaultSchemaOptions> & Omit<IApiKey & Required<{
+        _id: import("mongoose").Types.ObjectId;
+    }> & {
+        __v: number;
+    }, "id"> & import("mongoose").HydratedDocumentOverrides<{
+        id: string;
+    }>> | undefined;
+    nextSlotAt?: import("mongoose").SchemaDefinitionProperty<Date | undefined, IApiKey, Document<unknown, {}, IApiKey, {
         id: string;
     }, import("mongoose").DefaultSchemaOptions> & Omit<IApiKey & Required<{
         _id: import("mongoose").Types.ObjectId;

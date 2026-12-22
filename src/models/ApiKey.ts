@@ -7,6 +7,7 @@ export interface IApiKey extends Document {
   createdAt: Date;
   daysValid: number;
   lastUsedAt?: Date;
+  nextSlotAt?: Date;                    // Next free slot of the key's pace (middleware/pacing.ts)
   requestCountMonth: number;
   requestCountStart?: Date;
   usageAccounting?: UsageAccountingRecord;
@@ -23,6 +24,7 @@ export const ApiKeySchema = new Schema<IApiKey>({
   createdAt: { type: Date, default: Date.now },
   daysValid: { type: Number, default: 30 }, // Default to 30 days
   lastUsedAt: { type: Date },
+  nextSlotAt: { type: Date },
   requestCountMonth: { type: Number, default: 0 },
   requestCountStart: { type: Date },
   // Internal, bounded aggregates. No defaults: opt-out keys stay untouched.
