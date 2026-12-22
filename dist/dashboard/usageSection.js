@@ -23,6 +23,11 @@ const MAX_COUNTRIES = 8;
 function shortDate(day) {
     return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
+/** As {@link shortDate}, with the year once "Dec 1" could be read as a past or a nearer one. */
+function forecastDate(day, now = new Date()) {
+    const months = (Date.parse(day) - now.getTime()) / (30 * 86400000);
+    return months < 10 ? shortDate(day) : `${shortDate(day)}, ${day.slice(0, 4)}`;
+}
 /** "840 ms", "1.4 s". */
 function formatDuration(ms) {
     if (ms === null)
@@ -91,13 +96,13 @@ function balanceTile(forecast) {
     if (forecast.runsShort) {
         return {
             label,
-            value: forecast.runsOutOn ? `Until ${shortDate(forecast.runsOutOn)}` : 'Over 3 years',
+            value: forecast.runsOutOn ? `Until ${forecastDate(forecast.runsOutOn)}` : 'Over 3 years',
             notes: [pace],
         };
     }
     return {
         label,
-        value: `Past ${shortDate(forecast.endsOn)}`,
+        value: `Past ${forecastDate(forecast.endsOn)}`,
         notes: [pace],
     };
 }
@@ -201,29 +206,47 @@ function dailyChart(s) {
       </details>
     </div>`;
 }
+/**
+ * Too narrow for every column, the table keeps calls and charges, and the rest
+ * goes on a line under the endpoint: nothing is left behind a sideways scroll.
+ */
+const WIDE_CELL = 'hidden lg:table-cell';
+function endpointDetails(r) {
+    if (!r.detailed)
+        return '';
+    const line = [
+        `${(0, html_1.formatCount)(r.notFound)} not found`,
+        r.badRequests ? `${(0, html_1.formatCount)(r.badRequests)} bad requests` : '',
+        r.failed ? `${(0, html_1.formatCount)(r.failed)} failed` : '',
+        r.avgMs === null ? '' : formatDuration(r.avgMs),
+    ];
+    return `<span class="block lg:hidden mt-1 font-sans text-xs ${MUTED}">${line.filter(Boolean).join(' · ')}</span>`;
+}
 function endpointRow(r, total) {
     const outcome = (value) => (r.detailed ? (0, html_1.formatCount)(value) : '—');
     return `<tr class="${ROW}">
-            <th scope="row" class="py-2.5 pr-4 font-normal font-mono-key text-xs sm:text-sm break-words">${(0, html_1.escapeHtml)(r.endpoint)}</th>
+            <th scope="row" class="py-2.5 pr-4 font-normal font-mono-key text-xs sm:text-sm break-words">${(0, html_1.escapeHtml)(r.endpoint)}${endpointDetails(r)}</th>
             <td class="${TD}">${(0, html_1.formatCount)(r.calls)}</td>
-            <td class="${TD}">${(0, html_1.formatCount)(r.charged)}</td>
-            <td class="${TD} hidden sm:table-cell">${(0, html_1.formatShare)(r.calls, total)}</td>
-            <td class="${TD}">${outcome(r.notFound)}</td>
-            <td class="${TD}">${outcome(r.badRequests)}</td>
-            <td class="${TD}">${outcome(r.failed)}</td>
-            <td class="${TD}">${formatDuration(r.avgMs)}</td>
+            <td class="${TD} max-lg:pr-0">${(0, html_1.formatCount)(r.charged)}</td>
+            <td class="${TD} ${WIDE_CELL}">${(0, html_1.formatShare)(r.calls, total)}</td>
+            <td class="${TD} ${WIDE_CELL}">${outcome(r.notFound)}</td>
+            <td class="${TD} ${WIDE_CELL}">${outcome(r.badRequests)}</td>
+            <td class="${TD} ${WIDE_CELL}">${outcome(r.failed)}</td>
+            <td class="${TD} ${WIDE_CELL}">${formatDuration(r.avgMs)}</td>
           </tr>`;
 }
 function endpointTable(s) {
-    const heads = ['Calls', 'Charged', 'Share', 'Not found', 'Bad request', 'Failed', 'Avg. time'];
+    const heads = ['Calls', 'Charged'];
+    const wideHeads = ['Share', 'Not found', 'Bad request', 'Failed', 'Avg. time'];
+    const head = (label, extra) => `<th scope="col" class="${TH} text-right last:pr-0 ${extra}">${label}</th>`;
     return `<div class="mt-8">
       <h4 class="font-semibold">Calls by endpoint</h4>
-      <div class="mt-3 overflow-x-auto" tabindex="0" role="region" aria-label="Calls by endpoint">
+      <div class="mt-3">
         <table class="w-full text-sm text-left">
           <thead class="text-xs uppercase tracking-wide ${MUTED}">
             <tr><th scope="col" class="${TH}">Endpoint</th>${heads
-        .map((head) => `<th scope="col" class="${TH} text-right last:pr-0${head === 'Share' ? ' hidden sm:table-cell' : ''}">${head}</th>`)
-        .join('')}</tr>
+        .map((label) => head(label, label === 'Charged' ? 'max-lg:pr-0' : ''))
+        .join('')}${wideHeads.map((label) => head(label, WIDE_CELL)).join('')}</tr>
           </thead>
           <tbody>
           ${s.endpoints.map((r) => endpointRow(r, s.calls)).join('\n          ')}
@@ -332,13 +355,13 @@ function usageNotes(input) {
     const renew = (label) => (renewLink ? { href: renewLink, label } : undefined);
     if (f && f.remaining > 0 && f.runsShort && f.runsOutOn && f.endsOn) {
         notes.push({
-            text: `At this pace your ${(0, html_1.formatCount)(f.remaining)} remaining requests run out around ${shortDate(f.runsOutOn)}, before ${shortDate(f.endsOn)}, when your current period ends.`,
+            text: `At this pace your ${(0, html_1.formatCount)(f.remaining)} remaining requests run out around ${forecastDate(f.runsOutOn)}, before ${forecastDate(f.endsOn)}, when your current period ends.`,
             link: renew('Add credits'),
         });
     }
     else if (f && f.leftOver && f.leftOver > f.remaining * 0.1 && f.endsOn) {
         notes.push({
-            text: `At this pace about ${(0, html_1.formatCount)(f.leftOver)} requests will still be unused on ${shortDate(f.endsOn)}, when your current period ends.${input.balanceCarriesOver && renewLink ? ' A renewal keeps them.' : ''}`,
+            text: `At this pace about ${(0, html_1.formatCount)(f.leftOver)} requests will still be unused on ${forecastDate(f.endsOn)}, when your current period ends.${input.balanceCarriesOver && renewLink ? ' A renewal keeps them.' : ''}`,
         });
     }
     if (s.refused.quota + s.refused.expired > 0) {

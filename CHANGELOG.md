@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.10.1] - 2026-12-22
+### Fixed
+- Usage section on phones and tablets: the endpoint table no longer scrolls sideways; not found, failed
+  and response time move to a line under the endpoint.
+- Forecast dates ten months away or more include the year.
+
 ## [1.10.0] - 2026-12-22
 ### Added
 - Usage analytics (`usageAnalytics: createUsageAnalytics(mongoose, options)`): every authenticated

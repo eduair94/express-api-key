@@ -162,6 +162,8 @@ const today: UsageDay = {
   assert.ok(html.includes('Brazil') && html.includes('Uruguay'))
   assert.ok(html.includes('Ask the database first.'), 'mostly live: the cheaper way is worth saying')
   assert.ok(html.includes('/dashboard/usage.csv?days=30'))
+  assert.ok(!/overflow-x-auto[^>]*aria-label="Calls by endpoint"/.test(html), 'never a sideways scroll on a phone')
+  assert.match(html, /class="block lg:hidden[^"]*">[\d,]+ not found/)
   assert.ok(html.includes('aria-current="true">30 days'))
   assert.strictEqual((html.match(/class="usage-col/g) ?? []).length, 30 + 24)
   assert.ok(!html.includes('undefined') && !html.includes('NaN'))
@@ -191,6 +193,12 @@ const today: UsageDay = {
   const notes = usageNotes({ summary, forecast, dashboardPath: '/d', renewLink: 'https://x/', minIntervalSeconds: 1 })
   assert.deepStrictEqual(notes.map((note) => note.text.split(' ')[0]), ['At', '3', 'Nigeria'])
   assert.strictEqual(notes[0].link?.label, 'Add credits')
+  assert.ok(notes[0].text.includes('before Jan 10,'), 'a near date needs no year')
+  // A period that ends years from now: "Dec 1" alone would read as this December.
+  const far = renderUsageSection({
+    summary, forecast: { ...forecast, endsOn: '2036-12-01', runsOutOn: null, runsShort: false }, dashboardPath: '/d', renewLink: '', minIntervalSeconds: 1,
+  })
+  assert.ok(far.includes('Past Dec 1, 2036'))
 }
 
 assert.strictEqual(parseUsageRange('90'), 90)
