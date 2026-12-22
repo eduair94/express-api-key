@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.11.1] - 2026-12-22
+### Fixed
+- A call may use its slot up to 500 ms early (was 250 ms), or half an interval if that is more. Over a
+  home connection, 9 of 64 calls sent exactly at 2 per second were still refused, each 18 to 249 ms too
+  early. The average rate of a key is unchanged.
+
 ## [1.11.0] - 2026-12-22
 ### Fixed
 - A client sending exactly at its rate is no longer refused because one call arrived a little late and

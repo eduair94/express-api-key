@@ -20,18 +20,18 @@ function accepted(arrivals: number[], intervalMs: number): number {
 }
 
 function rule() {
-  // Sent every 500 ms on a 2-per-second key; each arrives 0 to 200 ms late.
-  const lateness = [150, 0, 200, 40, 0, 180, 10, 120]
+  // Sent every 500 ms on a 2-per-second key; each arrives 0 to 499 ms late.
+  const lateness = [150, 0, 499, 40, 0, 380, 10, 120]
   const jittered = Array.from({ length: 80 }, (_, i) => 10_000 + i * 500 + lateness[i % lateness.length])
   assert.equal(accepted(jittered, 500), 80, 'a client at its paid rate is never refused')
 
   // Twice the rate for a minute: the average stays the paid one.
   const flood = Array.from({ length: 240 }, (_, i) => 10_000 + i * 250)
   const got = accepted(flood, 500)
-  assert.ok(got >= 119 && got <= 121, `2 per second for 60 s is 120 calls, got ${got}`)
+  assert.ok(got >= 120 && got <= 122, `2 per second for 60 s is 120 calls, got ${got}`)
 
   // Ten per second, 100 calls at once: only what the tolerance covers.
-  assert.equal(accepted(Array(100).fill(10_000), 100), 3)
+  assert.equal(accepted(Array(100).fill(10_000), 100), 6)
 
   // Two calls at the same moment on a slow key: one passes.
   assert.equal(accepted([10_000, 10_000], 2_000), 1)
@@ -40,8 +40,8 @@ function rule() {
   const refused = pace(12_000, 10_000, 500)
   assert.deepEqual(refused, { allowed: false, nextSlot: 12_000, waitMs: 2_000 - paceToleranceMs(500) })
   assert.equal(pace(12_000, 10_000 + refused.waitMs, 500).allowed, true, 'waiting waitMs is enough')
-  // An idle key does not save up calls.
-  assert.equal(accepted([10_000, 99_000, 99_000, 99_000], 500), 2)
+  // An idle key does not save up calls: two at once, as after any pause.
+  assert.equal(accepted([10_000, 99_000, 99_000, 99_000, 99_000], 500), 3)
 }
 
 async function middleware() {
