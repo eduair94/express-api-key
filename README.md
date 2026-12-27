@@ -206,6 +206,26 @@ guessing keys does not lock out the rest (an unsigned address is only refused it
 `x-portal-sig`, the hex HMAC-SHA256 of `<ts>.<visitor>` with the `portalSecret` both sides share
 (by default `portalSecretFrom(subscriptionInternalSecret)`).
 
+### Balance and use for the holder's own programs
+
+`usagePath: "/usage"` adds `GET /usage?days=7|30|90` (30 by default), with the key in the usual header. It costs
+nothing, is not counted as a call, and also answers for a key that ended or is used up:
+
+```json
+{
+  "plan": "pro",
+  "status": "active",
+  "requests": { "total": 1000, "used": 1, "left": 999 },
+  "per_second": 2,
+  "ends_at": "2027-02-05T00:00:00.000Z",
+  "refills_at": null,
+  "usage": { "days": 30, "requests": 1, "charged": 1, "by_day": [], "by_endpoint": [], "refused": { "rate": 0, "quota": 0, "expired": 0 } },
+  "panel": "https://key.example.com"
+}
+```
+
+`status` is `active`, `used_up`, `ended` or `revoked`. `usage` is null when nothing is recorded.
+
 A site that keeps its keys in SQLite can answer the same with the counters and sums of
 `npm run pack:sites` (see `src/sites/index.ts`).
 

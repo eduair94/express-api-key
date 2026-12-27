@@ -14,6 +14,7 @@ import { Attempts } from "./attempts";
  * `x-api-key`, whatever header the calls of this API use, or in that one. No
  * answer repeats it.
  *
+ *   GET  <usagePath>?days=7|30|90   (for the holder's own programs)
  *   GET  <base>/key?days=7|30|90
  *   GET  <base>/usage.csv?days=
  *   GET  <base>/receipts/:id
@@ -35,6 +36,10 @@ export type Receipt = { pdf: Buffer; disposition: string } | "missing" | "unsold
 
 export interface KeyApiOptions {
   base: string;
+  /** Where the holder's own programs read balance and use. Absent when not offered. */
+  usagePath?: string;
+  /** The page of the key for a person, named in that answer. */
+  panelUrl?: string;
   headerName: string;
   keys: Model<IApiKey>;
   roles: Model<IRole>;
@@ -92,6 +97,39 @@ function factsOf(key: IApiKey, role: IRole | null, now: Date) {
   };
 }
 
+type Facts = ReturnType<typeof factsOf>;
+
+/** Why the next call would be refused, or that it would not be. */
+function statusOf({ view, remaining, endsAt }: Facts, now: Date): "active" | "revoked" | "ended" | "used_up" {
+  if (view.revoked) return "revoked";
+  if (endsAt && endsAt <= now) return "ended";
+  return remaining > 0 ? "active" : "used_up";
+}
+
+/** Balance and use in the flat form that every API of the family answers, with stable names. */
+function publicUsage(facts: Facts, records: UsageRecords | null, days: unknown, now: Date, panelUrl?: string) {
+  const { plan, requests, used, perSecond } = facts.view;
+  const range = parseUsageRange(days);
+  const summary = records && summarizeUsage({ ...records, range, now });
+  return {
+    plan,
+    status: statusOf(facts, now),
+    requests: { total: requests, used, left: facts.remaining },
+    per_second: perSecond,
+    ends_at: iso(facts.endsAt),
+    refills_at: iso(facts.refillsAt),
+    usage: summary && {
+      days: range,
+      requests: summary.calls,
+      charged: summary.charged,
+      by_day: summary.days.map(({ day, calls, charged }) => ({ day, requests: calls, charged })),
+      by_endpoint: summary.endpoints.map(({ endpoint, calls, charged }) => ({ endpoint, requests: calls, charged })),
+      refused: summary.refused,
+    },
+    ...(panelUrl ? { panel: panelUrl } : {}),
+  };
+}
+
 const RENEWAL_STATES: Record<string, "on" | "paused" | "stopped" | undefined> = {
   active: "on",
   suspended: "paused",
@@ -132,7 +170,7 @@ function purchasesOf(answer: ServiceAnswer, receipts: boolean) {
 }
 
 export function mountKeyApi(router: Router, options: KeyApiOptions): void {
-  const { base, headerName, keys, roles, portalSecret, usage, purchases, receipt, renewal } = options;
+  const { base, usagePath, panelUrl, headerName, keys, roles, portalSecret, usage, purchases, receipt, renewal } = options;
   /** Null when they cannot be read now: the holder is told so, and sees the rest. */
   const readUsage = (keyId: unknown, now: Date): Promise<UsageRecords | null> =>
     usage!(keyId, now).catch((error: Error) => {
@@ -165,12 +203,25 @@ export function mountKeyApi(router: Router, options: KeyApiOptions): void {
       }
     };
 
+  const readFacts = async (key: IApiKey, now: Date) =>
+    factsOf(key, key.role ? await roles.findOne({ name: key.role }) : null, now);
+
+  if (usagePath) {
+    router.get(
+      usagePath,
+      withKey(async (key, req, res) => {
+        const now = new Date();
+        const [facts, records] = await Promise.all([readFacts(key, now), usage ? readUsage(key._id, now) : null]);
+        return res.json(publicUsage(facts, records, req.query.days, now, panelUrl));
+      }),
+    );
+  }
+
   router.get(
     `${base}/key`,
     withKey(async (key, req, res) => {
       const now = new Date();
-      const role = key.role ? await roles.findOne({ name: key.role }) : null;
-      const facts = factsOf(key, role, now);
+      const facts = await readFacts(key, now);
       // One part that cannot be read now is null; the rest is still true.
       const [records, paid, subscription] = await Promise.all([
         usage ? readUsage(key._id, now) : null,

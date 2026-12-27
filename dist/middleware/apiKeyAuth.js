@@ -540,6 +540,8 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
         const ask = (path, init) => (apiKey) => askService(subscriptionApiBaseUrl, subscriptionInternalSecret, apiKey, path, init);
         (0, keyApi_1.mountKeyApi)(router, {
             base: `${dashboardPath}/api`,
+            usagePath: options.usagePath,
+            panelUrl: options.panelUrl,
             headerName,
             keys: ApiKeyModel,
             roles: RoleModel,

@@ -15,6 +15,10 @@ export type Receipt = {
 } | "missing" | "unsold" | "unavailable";
 export interface KeyApiOptions {
     base: string;
+    /** Where the holder's own programs read balance and use. Absent when not offered. */
+    usagePath?: string;
+    /** The page of the key for a person, named in that answer. */
+    panelUrl?: string;
     headerName: string;
     keys: Model<IApiKey>;
     roles: Model<IRole>;

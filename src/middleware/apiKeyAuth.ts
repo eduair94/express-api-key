@@ -288,6 +288,13 @@ export interface ApiKeyMiddlewareOptions {
    * Default: made from `subscriptionInternalSecret` (portalSecretFrom).
    */
   portalSecret?: string;
+  /**
+   * Path where the holder of a key reads its balance and use as JSON, free of
+   * charge and also with a key that ended (e.g. "/usage"). Needs `exposeDashboard`.
+   */
+  usagePath?: string;
+  /** The page where a person sees the key, named in that answer. */
+  panelUrl?: string;
   docsUrl?: string; // API documentation URL linked from the dashboard (default: "/docs")
   sessionSecret?: string; // Secret for session signing (recommended to set in production)
   sessionExpiry?: number; // Session expiry in milliseconds (default: 24 hours)
@@ -722,6 +729,8 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
       askService(subscriptionApiBaseUrl, subscriptionInternalSecret, apiKey, path, init);
     mountKeyApi(router, {
       base: `${dashboardPath}/api`,
+      usagePath: options.usagePath,
+      panelUrl: options.panelUrl,
       headerName,
       keys: ApiKeyModel,
       roles: RoleModel,

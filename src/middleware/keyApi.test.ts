@@ -62,6 +62,7 @@ async function main() {
     app.set('trust proxy', true)
     app.use(createApiKeyMiddlewareWithConnection(connection, {
       exposeDashboard: true, sessionSecret: 'test', headerName: 'x-rapidapi-key', usageAnalytics: usage,
+      usagePath: '/usage', panelUrl: 'https://key.site.example',
       subscriptionsEnabled: true, subscriptionApiBaseUrl, subscriptionInternalSecret: 'internal',
     }))
     app.get('/number/found', (_req, res) => void res.json({}))
@@ -108,6 +109,29 @@ async function main() {
     assert.deepEqual(view.packs, [])
     await request(app).get('/dashboard/api/key').set('x-rapidapi-key', KEY).expect(200)
     assert.equal((await model.findOne({ key: KEY }))!.requestCountMonth, 1, 'looking costs nothing')
+
+    // ── The same for the holder's own programs ───────────────────────────
+    const own = (key?: string, query = '') => request(app).get(`/usage${query}`).set(key ? { 'x-rapidapi-key': key } : {})
+    const plain = await own(KEY, '?days=7').expect(200)
+    assert.equal(plain.headers['cache-control'], 'no-store')
+    assert.ok(!plain.text.includes(KEY), 'the key is never repeated')
+    const { usage: use, ...balance } = plain.body
+    assert.deepEqual(balance, {
+      plan: 'pro', status: 'active', requests: { total: 1000, used: 1, left: 999 }, per_second: 2,
+      ends_at: endsAt.toISOString(), refills_at: null, panel: 'https://key.site.example',
+    })
+    assert.deepEqual([use.days, use.requests, use.charged, use.by_day.length], [7, 1, 1, 7])
+    assert.deepEqual(use.by_endpoint, [{ endpoint: 'GET /number/{number}', requests: 1, charged: 1 }])
+    assert.deepEqual(use.refused, { rate: 0, quota: 0, expired: 0 })
+    assert.equal((await own(KEY).expect(200)).body.usage.days, 30)
+    assert.equal((await model.findOne({ key: KEY }))!.requestCountMonth, 1, 'asking costs nothing and is no call')
+    await make('syn_used_up_0001', { requestCountMonth: 1000 })
+    await make('syn_ended_0001', { expiresAt: new Date(Date.now() - DAY) })
+    assert.deepEqual((await own('syn_used_up_0001').expect(200)).body.requests, { total: 1000, used: 1000, left: 0 })
+    assert.equal((await own('syn_used_up_0001')).body.status, 'used_up')
+    assert.equal((await own('syn_ended_0001').expect(200)).body.status, 'ended')
+    assert.equal((await own('syn_revoked_0001').expect(200)).body.status, 'revoked')
+    await own().expect(401)
 
     // ── The other kinds of key ───────────────────────────────────────────
     const refills = (await get('/key', 'syn_refills_over').expect(200)).body

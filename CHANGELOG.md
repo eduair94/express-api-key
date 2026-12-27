@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.13.0] - 2026-12-27
+### Added
+- `usagePath` (e.g. `/usage`): the balance of a key and its use per day and endpoint, for the holder's own
+  programs. It costs nothing and also answers for a key that ended or is used up. `panelUrl` names the page
+  for people in it.
+
 ## [1.12.0] - 2026-12-27
 ### Added
 - `<dashboardPath>/api/*`: what the dashboard shows, as JSON, for a panel that lives in another
