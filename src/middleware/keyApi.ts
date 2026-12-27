@@ -124,6 +124,9 @@ function publicUsage(facts: Facts, records: UsageRecords | null, days: unknown, 
       days: range,
       requests: summary.calls,
       charged: summary.charged,
+      // Zeros before these days are unknown, not nothing.
+      recorded_since: summary.recordedSince,
+      charged_only_before: summary.chargedOnlyBefore,
       by_day: summary.days.map(({ day, calls, charged }) => ({ day, requests: calls, charged })),
       by_endpoint: summary.endpoints.map((row) => ({
         endpoint: row.endpoint,
@@ -190,9 +193,13 @@ export function mountKeyApi(router: Router, options: KeyApiOptions): void {
     });
   const wrongKeys = new Attempts(WRONG_KEYS, 15 * 60_000, Date.now);
 
-  /** Answers for the key of the request, or refuses it. */
+  /**
+   * Answers for the key of the request, or refuses it. `forPrograms`: callers that
+   * no panel names share their address with everybody behind the same proxy, and
+   * must always hear that their key is wrong.
+   */
   const withKey =
-    (answer: (key: IApiKey, req: Request, res: Response) => Promise<unknown>) =>
+    (answer: (key: IApiKey, req: Request, res: Response) => Promise<unknown>, { forPrograms = false } = {}) =>
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         res.setHeader("Cache-Control", "no-store");
@@ -205,7 +212,7 @@ export function mountKeyApi(router: Router, options: KeyApiOptions): void {
         const typed = req.header("x-api-key") || req.header(headerName) || "";
         const key = typed && typed.length <= 200 ? await keys.findOne({ key: typed }).select("-usageAccounting") : null;
         if (!key) {
-          if (wrongKeys.tooMany(visitor)) return tooMany();
+          if ((named || !forPrograms) && wrongKeys.tooMany(visitor)) return tooMany();
           return res.status(401).json({ error: typed ? "Invalid API key" : "API key missing" });
         }
         return await answer(key, req, res);
@@ -231,7 +238,7 @@ export function mountKeyApi(router: Router, options: KeyApiOptions): void {
         const now = new Date();
         const [facts, records] = await Promise.all([readFacts(key, now), usage ? readUsage(key._id, now) : null]);
         return res.json(publicUsage(facts, records, req.query.days, now, panelUrl));
-      }),
+      }, { forPrograms: true }),
     );
   }
 

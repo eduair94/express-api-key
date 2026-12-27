@@ -226,6 +226,8 @@ times a minute; a key that was stopped or does not exist gets a 401:
     "days": 30,
     "requests": 1,
     "charged": 1,
+    "recorded_since": null,
+    "charged_only_before": null,
     "by_day": [{ "day": "2026-12-27", "requests": 1, "charged": 1 }],
     "by_endpoint": [
       { "endpoint": "GET /item/{id}", "requests": 1, "charged": 1, "nothing_found": 0, "invalid": 0, "failed": 0, "average_ms": 120 }
@@ -237,7 +239,8 @@ times a minute; a key that was stopped or does not exist gets a 401:
 ```
 
 `status` is `active`, `used_up` or `ended`. `usage` is null when it cannot be read now or is not recorded, and
-`forecast` before a full day of use.
+`forecast` before a full day of use. A key can be older than its records: before `recorded_since` nothing was
+recorded, and before `charged_only_before` only the charged requests, so the zeros of those days are unknown.
 
 A site that keeps its keys in SQLite can answer the same with the counters and sums of
 `npm run pack:sites` (see `src/sites/index.ts`).

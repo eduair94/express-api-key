@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.13.1] - 2026-12-27
+### Fixed
+- `usagePath`: a program with a wrong key always gets a 401, however many others were wrong from the same address.
+- `usagePath`: `recorded_since` and `charged_only_before` say when a key is older than its usage records.
+
 ## [1.13.0] - 2026-12-27
 ### Added
 - `usagePath` (e.g. `/usage`): the balance of a key and its use per day and endpoint, for the holder's own

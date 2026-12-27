@@ -127,6 +127,10 @@ async function main() {
       endpoint: 'GET /number/{number}', requests: 1, charged: 1, nothing_found: 0, invalid: 0, failed: 0, average_ms: 0,
     }])
     assert.deepEqual(use.refused, { too_fast: 0, used_up: 0, ended: 0 })
+    assert.deepEqual([use.recorded_since, use.charged_only_before], [null, null])
+    await make('syn_older_0001', { createdAt: new Date(Date.now() - 20 * DAY), requestCountMonth: 800 })
+    const older = (await own('syn_older_0001').expect(200)).body
+    assert.deepEqual([older.requests.used, older.usage.requests, older.usage.recorded_since], [800, 0, new Date().toISOString().slice(0, 10)], 'its zeros are unknown')
     assert.equal((await own(KEY).expect(200)).body.usage.days, 30)
     assert.equal((await model.findOne({ key: KEY }))!.requestCountMonth, 1, 'asking costs nothing and is no call')
     await make('syn_used_up_0001', { requestCountMonth: 1000 })
@@ -192,6 +196,9 @@ async function main() {
       await get('/key', 'syn_guess', { ...(i % 2 ? signed(`v${i}`, undefined, 'other') : signed(`v${i}`, old)), 'x-forwarded-for': '198.51.100.9' }).expect(401)
     }
     await get('/key', 'syn_guess', { 'x-forwarded-for': '198.51.100.9' }).expect(429)
+    // A program is told that its key is wrong however many others were wrong before it.
+    for (let i = 0; i < 25; i++) await request(app).get('/usage').set('x-rapidapi-key', 'syn_typo').expect(401)
+    await request(app).get('/usage').set(from).set('x-rapidapi-key', KEY).expect(429)
     // Behind a proxy that address can be everybody: a stranger's guesses do not shut out a real key.
     await get('/key', KEY, { 'x-forwarded-for': '198.51.100.9' }).expect(200)
 
