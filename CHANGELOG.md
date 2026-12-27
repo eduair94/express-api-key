@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 - `usagePath` (e.g. `/usage`): the balance of a key and its use per day and endpoint, for the holder's own
   programs. It costs nothing and also answers for a key that ended or is used up. `panelUrl` names the page
-  for people in it.
+  for people in it. One key can read it 30 times a minute.
 
 ## [1.12.0] - 2026-12-27
 ### Added

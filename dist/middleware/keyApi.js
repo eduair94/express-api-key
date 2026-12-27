@@ -24,6 +24,8 @@ const DAY_MS = 86400000;
 const REFILL_DAYS = 30;
 /** Unknown keys one visitor may send in a quarter of an hour. */
 const WRONG_KEYS = 20;
+/** Free reads of the balance that one key has each minute. */
+const USAGE_READS = 30;
 const iso = (date) => (date ? new Date(date).toISOString() : null);
 /** The limits of a key as the middleware applies them to its next call. */
 function factsOf(key, role, now) {
@@ -63,35 +65,41 @@ function factsOf(key, role, now) {
         },
     };
 }
-/** Why the next call would be refused, or that it would not be. */
-function statusOf({ view, remaining, endsAt }, now) {
-    if (view.revoked)
-        return "revoked";
-    if (endsAt && endsAt <= now)
-        return "ended";
-    return remaining > 0 ? "active" : "used_up";
-}
+/** How the balance of a key goes on at its present pace. */
+const forecastOf = (facts, records, now) => { var _a; return records && (0, usageSummary_1.forecastUsage)({ ...records, now, remaining: facts.remaining, endsAt: (_a = facts.refillsAt) !== null && _a !== void 0 ? _a : facts.endsAt }); };
 /** Balance and use in the flat form that every API of the family answers, with stable names. */
 function publicUsage(facts, records, days, now, panelUrl) {
-    const { plan, requests, used, perSecond } = facts.view;
+    const { plan, requests, used, perSecond, lastUsedAt } = facts.view;
     const range = (0, usageSummary_1.parseUsageRange)(days);
     const summary = records && (0, usageSummary_1.summarizeUsage)({ ...records, range, now });
+    const forecast = forecastOf(facts, records, now);
     return {
         plan,
-        status: statusOf(facts, now),
+        status: facts.endsAt && facts.endsAt <= now ? "ended" : facts.remaining > 0 ? "active" : "used_up",
         requests: { total: requests, used, left: facts.remaining },
         per_second: perSecond,
         ends_at: iso(facts.endsAt),
         refills_at: iso(facts.refillsAt),
+        last_used_on: lastUsedAt && lastUsedAt.slice(0, 10),
+        forecast: forecast && { per_day: forecast.perDay, runs_out_on: forecast.runsOutOn },
         usage: summary && {
             days: range,
             requests: summary.calls,
             charged: summary.charged,
             by_day: summary.days.map(({ day, calls, charged }) => ({ day, requests: calls, charged })),
-            by_endpoint: summary.endpoints.map(({ endpoint, calls, charged }) => ({ endpoint, requests: calls, charged })),
-            refused: summary.refused,
+            by_endpoint: summary.endpoints.map((row) => ({
+                endpoint: row.endpoint,
+                requests: row.calls,
+                charged: row.charged,
+                // Unknown where only the charges were recorded.
+                nothing_found: row.detailed ? row.notFound : null,
+                invalid: row.detailed ? row.badRequests : null,
+                failed: row.detailed ? row.failed : null,
+                average_ms: row.avgMs,
+            })),
+            refused: { too_fast: summary.refused.rate, used_up: summary.refused.quota, ended: summary.refused.expired },
         },
-        ...(panelUrl ? { panel: panelUrl } : {}),
+        panel: panelUrl !== null && panelUrl !== void 0 ? panelUrl : null,
     };
 }
 const RENEWAL_STATES = {
@@ -157,7 +165,7 @@ function mountKeyApi(router, options) {
             if (!key) {
                 if (wrongKeys.tooMany(visitor))
                     return tooMany();
-                return res.status(401).json({ error: "Unknown API key" });
+                return res.status(401).json({ error: typed ? "Invalid API key" : "API key missing" });
             }
             return await answer(key, req, res);
         }
@@ -167,14 +175,21 @@ function mountKeyApi(router, options) {
     };
     const readFacts = async (key, now) => factsOf(key, key.role ? await roles.findOne({ name: key.role }) : null, now);
     if (usagePath) {
+        const reads = new attempts_1.Attempts(USAGE_READS, 60000, Date.now);
         router.get(usagePath, withKey(async (key, req, res) => {
+            // A key that was stopped (a refund, a replacement) is no key any more.
+            if (key.get("active") === false)
+                return res.status(401).json({ error: "Invalid API key" });
+            if (reads.tooMany(String(key._id))) {
+                res.setHeader("Retry-After", "60");
+                return res.status(429).json({ error: `The balance can be read ${USAGE_READS} times a minute. It was not counted.` });
+            }
             const now = new Date();
             const [facts, records] = await Promise.all([readFacts(key, now), usage ? readUsage(key._id, now) : null]);
             return res.json(publicUsage(facts, records, req.query.days, now, panelUrl));
         }));
     }
     router.get(`${base}/key`, withKey(async (key, req, res) => {
-        var _a;
         const now = new Date();
         const facts = await readFacts(key, now);
         // One part that cannot be read now is null; the rest is still true.
@@ -188,7 +203,7 @@ function mountKeyApi(router, options) {
             key: facts.view,
             refillsAt: iso(facts.refillsAt),
             usage: records && (0, usageSummary_1.summarizeUsage)({ ...records, range: (0, usageSummary_1.parseUsageRange)(req.query.days), now }),
-            forecast: records && (0, usageSummary_1.forecastUsage)({ ...records, now, remaining: facts.remaining, endsAt: (_a = facts.refillsAt) !== null && _a !== void 0 ? _a : facts.endsAt }),
+            forecast: forecastOf(facts, records, now),
             purchases: purchases ? purchasesOf(paid, !!receipt) : [],
             renewal: renewalOf(subscription),
             packs: [],

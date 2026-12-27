@@ -209,7 +209,8 @@ guessing keys does not lock out the rest (an unsigned address is only refused it
 ### Balance and use for the holder's own programs
 
 `usagePath: "/usage"` adds `GET /usage?days=7|30|90` (30 by default), with the key in the usual header. It costs
-nothing, is not counted as a call, and also answers for a key that ended or is used up:
+nothing, is not counted as a call, and also answers for a key that ended or is used up. One key can read it 30
+times a minute; a key that was stopped or does not exist gets a 401:
 
 ```json
 {
@@ -219,12 +220,24 @@ nothing, is not counted as a call, and also answers for a key that ended or is u
   "per_second": 2,
   "ends_at": "2027-02-05T00:00:00.000Z",
   "refills_at": null,
-  "usage": { "days": 30, "requests": 1, "charged": 1, "by_day": [], "by_endpoint": [], "refused": { "rate": 0, "quota": 0, "expired": 0 } },
+  "last_used_on": "2026-12-27",
+  "forecast": { "per_day": 40, "runs_out_on": "2027-01-21" },
+  "usage": {
+    "days": 30,
+    "requests": 1,
+    "charged": 1,
+    "by_day": [{ "day": "2026-12-27", "requests": 1, "charged": 1 }],
+    "by_endpoint": [
+      { "endpoint": "GET /item/{id}", "requests": 1, "charged": 1, "nothing_found": 0, "invalid": 0, "failed": 0, "average_ms": 120 }
+    ],
+    "refused": { "too_fast": 0, "used_up": 0, "ended": 0 }
+  },
   "panel": "https://key.example.com"
 }
 ```
 
-`status` is `active`, `used_up`, `ended` or `revoked`. `usage` is null when nothing is recorded.
+`status` is `active`, `used_up` or `ended`. `usage` is null when it cannot be read now or is not recorded, and
+`forecast` before a full day of use.
 
 A site that keeps its keys in SQLite can answer the same with the counters and sums of
 `npm run pack:sites` (see `src/sites/index.ts`).

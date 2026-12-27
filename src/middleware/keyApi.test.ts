@@ -118,11 +118,15 @@ async function main() {
     const { usage: use, ...balance } = plain.body
     assert.deepEqual(balance, {
       plan: 'pro', status: 'active', requests: { total: 1000, used: 1, left: 999 }, per_second: 2,
-      ends_at: endsAt.toISOString(), refills_at: null, panel: 'https://key.site.example',
+      ends_at: endsAt.toISOString(), refills_at: null, last_used_on: new Date().toISOString().slice(0, 10), forecast: null, panel: 'https://key.site.example',
     })
     assert.deepEqual([use.days, use.requests, use.charged, use.by_day.length], [7, 1, 1, 7])
-    assert.deepEqual(use.by_endpoint, [{ endpoint: 'GET /number/{number}', requests: 1, charged: 1 }])
-    assert.deepEqual(use.refused, { rate: 0, quota: 0, expired: 0 })
+    const [row] = use.by_endpoint
+    assert.equal(typeof row.average_ms, 'number')
+    assert.deepEqual([use.by_endpoint.length, { ...row, average_ms: 0 }], [1, {
+      endpoint: 'GET /number/{number}', requests: 1, charged: 1, nothing_found: 0, invalid: 0, failed: 0, average_ms: 0,
+    }])
+    assert.deepEqual(use.refused, { too_fast: 0, used_up: 0, ended: 0 })
     assert.equal((await own(KEY).expect(200)).body.usage.days, 30)
     assert.equal((await model.findOne({ key: KEY }))!.requestCountMonth, 1, 'asking costs nothing and is no call')
     await make('syn_used_up_0001', { requestCountMonth: 1000 })
@@ -130,8 +134,12 @@ async function main() {
     assert.deepEqual((await own('syn_used_up_0001').expect(200)).body.requests, { total: 1000, used: 1000, left: 0 })
     assert.equal((await own('syn_used_up_0001')).body.status, 'used_up')
     assert.equal((await own('syn_ended_0001').expect(200)).body.status, 'ended')
-    assert.equal((await own('syn_revoked_0001').expect(200)).body.status, 'revoked')
+    await own('syn_revoked_0001').expect(401)
     await own().expect(401)
+    for (let read = 0; read < 28; read++) await own('syn_ended_0001')
+    assert.equal((await own('syn_ended_0001')).status, 200, 'thirty reads a minute')
+    assert.equal((await own('syn_ended_0001').expect(429)).headers['retry-after'], '60')
+    await own(KEY).expect(200)
 
     // ── The other kinds of key ───────────────────────────────────────────
     const refills = (await get('/key', 'syn_refills_over').expect(200)).body
