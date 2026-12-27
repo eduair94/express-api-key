@@ -73,6 +73,9 @@ function factsOf(key: IApiKey, role: IRole | null, now: Date) {
       ? new Date(start.getTime() + key.daysValid * DAY_MS)
       : null;
   const interval = key.minIntervalSeconds ?? role?.minIntervalSeconds ?? 2;
+  // Written by the subscription service, like `active`. A renewal is priced by it
+  // and not by the speed enforced, which an owner can raise by hand.
+  const sold = Number(key.get("rateLimitPerSecond"));
   return {
     remaining: Math.max(0, requests - used),
     endsAt,
@@ -83,6 +86,7 @@ function factsOf(key: IApiKey, role: IRole | null, now: Date) {
       requests,
       used,
       perSecond: Math.round(1000 / Math.max(interval, 0.001)) / 1000,
+      soldPerSecond: sold > 0 ? sold : null,
       issuedAt: iso(key.createdAt),
       endsAt: iso(endsAt),
       lastUsedAt: iso(key.lastUsedAt),

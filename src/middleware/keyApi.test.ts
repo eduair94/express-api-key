@@ -94,7 +94,7 @@ async function main() {
     assert.equal(view.version, 1)
     assert.deepEqual(
       { ...view.key, issuedAt: typeof view.key.issuedAt, lastUsedAt: typeof view.key.lastUsedAt },
-      { shown: 'syn_…cdef', plan: 'pro', requests: 1000, used: 1, perSecond: 2, issuedAt: 'string',
+      { shown: 'syn_…cdef', plan: 'pro', requests: 1000, used: 1, perSecond: 2, soldPerSecond: null, issuedAt: 'string',
         endsAt: endsAt.toISOString(), lastUsedAt: 'string', revoked: false, refills: false },
     )
     assert.equal(view.usage.range, 7)
@@ -116,6 +116,11 @@ async function main() {
     const fresh = (await get('/key', 'syn_new_key_0001').expect(200)).body
     assert.deepEqual([fresh.key.endsAt, fresh.forecast], [null, null])
     assert.equal((await get('/key', 'syn_revoked_0001').expect(200)).body.key.revoked, true)
+    // The speed a renewal is priced at is the one that was sold, not the one enforced.
+    await make('syn_faster_0001', { minIntervalSeconds: 0.05 })
+    await model.collection.updateOne({ key: 'syn_faster_0001' }, { $set: { rateLimitPerSecond: 10 } })
+    const faster = (await get('/key', 'syn_faster_0001').expect(200)).body.key
+    assert.deepEqual([faster.perSecond, faster.soldPerSecond], [20, 10])
 
     subscription = { success: false, code: 'NO_SUBSCRIPTION', autoRenew: { available: true }, cycleDays: 30 }
     assert.equal((await get('/key', KEY)).body.renewal, null)

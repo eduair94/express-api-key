@@ -7,7 +7,8 @@ All notable changes to this project will be documented in this file.
 - `<dashboardPath>/api/*`: what the dashboard shows, as JSON, for a panel that lives in another
   application: the key's balance and limits, usage and forecast, payments, receipts, the usage file and
   stopping the renewal. The key travels in `x-api-key` and no answer repeats it. Mounted with
-  `exposeDashboard`.
+  `exposeDashboard`. `soldPerSecond` is the speed a renewal is priced at, when the subscription service
+  stored one; `perSecond` is the speed enforced.
 - `portalSecret`: shared with that panel, so the limit of unknown keys (20 per 15 minutes) counts each of
   its visitors instead of the panel.
 - `npm run pack:sites`: the usage counters in SQLite and the same sums and limits, packed without

@@ -44,6 +44,9 @@ function factsOf(key, role, now) {
             ? new Date(start.getTime() + key.daysValid * DAY_MS)
             : null;
     const interval = (_e = (_d = key.minIntervalSeconds) !== null && _d !== void 0 ? _d : role === null || role === void 0 ? void 0 : role.minIntervalSeconds) !== null && _e !== void 0 ? _e : 2;
+    // Written by the subscription service, like `active`. A renewal is priced by it
+    // and not by the speed enforced, which an owner can raise by hand.
+    const sold = Number(key.get("rateLimitPerSecond"));
     return {
         remaining: Math.max(0, requests - used),
         endsAt,
@@ -54,6 +57,7 @@ function factsOf(key, role, now) {
             requests,
             used,
             perSecond: Math.round(1000 / Math.max(interval, 0.001)) / 1000,
+            soldPerSecond: sold > 0 ? sold : null,
             issuedAt: iso(key.createdAt),
             endsAt: iso(endsAt),
             lastUsedAt: iso(key.lastUsedAt),
