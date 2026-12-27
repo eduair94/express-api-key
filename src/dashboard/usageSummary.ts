@@ -88,6 +88,11 @@ export interface UsageSummary {
    * every call of the period was counted.
    */
   chargedOnlyBefore: string | null
+  /**
+   * The key had days in this period before this one, and nothing of them was
+   * recorded: their zeros mean "unknown". Null when the period has no such days.
+   */
+  recordedSince: string | null
   days: UsageDayPoint[]
   calls: number
   charged: number
@@ -118,6 +123,9 @@ export interface SummaryInput {
   days: readonly UsageDay[]
   range: UsageRange
   now: Date
+  /** The day the application began recording, and when the key was made. */
+  recordingSince?: string | null
+  keyCreatedAt?: Date | null
   options?: Pick<UsageAnalyticsOptions, 'accountingCategory' | 'accountingLabel'>
 }
 
@@ -155,7 +163,8 @@ function percentile(histogram: number[], share: number): number | null {
   return null
 }
 
-export function summarizeUsage({ accounting, days, range, now, options }: SummaryInput): UsageSummary {
+export function summarizeUsage(input: SummaryInput): UsageSummary {
+  const { accounting, days, range, now, recordingSince, keyCreatedAt, options } = input
   const todayEpoch = Math.floor(now.getTime() / DAY_MS)
   const dayAt = (ago: number) => utcDay((todayEpoch - ago) * DAY_MS)
   const accounted = accountingByDay(accounting)
@@ -188,6 +197,7 @@ export function summarizeUsage({ accounting, days, range, now, options }: Summar
     range,
     today: dayAt(0),
     chargedOnlyBefore: null,
+    recordedSince: null,
     days: points,
     calls: points.reduce((sum, p) => sum + p.calls, 0),
     charged: points.reduce((sum, p) => sum + p.charged, 0),
@@ -287,6 +297,10 @@ export function summarizeUsage({ accounting, days, range, now, options }: Summar
   const firstCharge = accounting?.firstRecordedDay
   if (firstCharge && firstCharge < (callsSince ?? summary.today) && points[0].day < (callsSince ?? summary.today)) {
     summary.chargedOnlyBefore = callsSince ?? summary.today
+  }
+  const existedBefore = (day: string) => !keyCreatedAt || utcDay(keyCreatedAt) < day
+  if (!firstCharge && recordingSince && points[0].day < recordingSince && existedBefore(recordingSince)) {
+    summary.recordedSince = recordingSince
   }
   return summary
 }

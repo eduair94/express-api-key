@@ -160,6 +160,8 @@ async function main() {
       await get('/key', 'syn_guess', { ...(i % 2 ? signed(`v${i}`, undefined, 'other') : signed(`v${i}`, old)), 'x-forwarded-for': '198.51.100.9' }).expect(401)
     }
     await get('/key', 'syn_guess', { 'x-forwarded-for': '198.51.100.9' }).expect(429)
+    // Behind a proxy that address can be everybody: a stranger's guesses do not shut out a real key.
+    await get('/key', KEY, { 'x-forwarded-for': '198.51.100.9' }).expect(200)
 
     // ── The payment service is down: the rest is still told ──────────────
     server.close()

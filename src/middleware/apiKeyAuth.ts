@@ -159,13 +159,15 @@ function sendDashboardCss(res: Response): void {
 
 /** Both usage records of one key (see dashboard/usageSummary). */
 async function readUsage(model: Model<any>, analytics: UsageAnalytics, keyId: unknown, now: Date) {
-  const [days, stored] = await Promise.all([
+  const [days, recordingSince, stored] = await Promise.all([
     analytics.read(keyId, now),
+    analytics.recordingSince(now),
     // Deliberate: this field is hidden from ordinary reads of the key.
-    model.collection.findOne({ _id: keyId as any }, { projection: { usageAccounting: 1 } }),
+    model.collection.findOne({ _id: keyId as any }, { projection: { usageAccounting: 1, createdAt: 1 } }),
   ]);
   const accounting = (stored?.usageAccounting ?? null) as UsageAccountingRecord | null;
-  return { days, accounting, options: analytics.options };
+  const keyCreatedAt = stored?.createdAt instanceof Date ? stored.createdAt : null;
+  return { days, accounting, recordingSince, keyCreatedAt, options: analytics.options };
 }
 
 /** The "Usage" section, or "" when the records cannot be read. */

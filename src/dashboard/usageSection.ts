@@ -412,6 +412,14 @@ function hoursCard(s: UsageSummary): string {
       </div>`
 }
 
+/** A key's limit in words: "20 requests per second", "1 request every 2 seconds". */
+function speedLimit(minIntervalSeconds: number): string {
+  if (!(minIntervalSeconds > 0)) return 'your rate limit'
+  if (minIntervalSeconds > 1) return `1 request every ${minIntervalSeconds} seconds`
+  const perSecond = Number((1 / minIntervalSeconds).toFixed(1))
+  return `${perSecond} ${perSecond === 1 ? 'request' : 'requests'} per second`
+}
+
 interface Note {
   text: string
   link?: { href: string; label: string }
@@ -440,7 +448,7 @@ export function usageNotes(input: UsageSectionInput): Note[] {
   }
   if (s.refused.rate >= MIN_SAMPLE) {
     notes.push({
-      text: `${formatCount(s.refused.rate)} calls were refused for arriving less than ${minIntervalSeconds} s after the previous one. They were not charged. Space your calls out and none is lost.${labels?.rateHint ? ` ${labels.rateHint}` : ''}`,
+      text: `${formatCount(s.refused.rate)} calls were refused for going over your limit of ${speedLimit(minIntervalSeconds)}. They were not charged. Space your calls out and none is lost.${labels?.rateHint ? ` ${labels.rateHint}` : ''}`,
     })
   }
   const checked = s.countries.reduce((sum, c) => sum + c.checked, 0)
@@ -515,8 +523,10 @@ export function renderUsageSection(input: UsageSectionInput): string {
   ]
     .map((cards) => cards.filter(Boolean))
     .filter((cards) => cards.length)
+  const since = s.recordedSince && escapeHtml(formatUtcDate(s.recordedSince))
+  const noCalls = since ? `No calls since ${since}, when usage began to be recorded.` : `No calls in the last ${s.range} days.`
   const body = empty
-    ? `<p class="mt-6 text-sm ${MUTED}">No calls in the last ${s.range} days. They appear here within seconds of being made.</p>`
+    ? `<p class="mt-6 text-sm ${MUTED}">${noCalls} They appear here within seconds of being made.</p>`
     : `<div class="grid grid-cols-1 sm:grid-cols-2 ${columns} gap-4 mt-6">
       ${tileList.map(tileHtml).join('\n      ')}
     </div>
@@ -534,7 +544,7 @@ export function renderUsageSection(input: UsageSectionInput): string {
           s.chargedOnlyBefore && !empty
             ? ` Before ${escapeHtml(formatUtcDate(s.chargedOnlyBefore))} only charged calls were recorded.`
             : ''
-        }</p>
+        }${since && !empty ? ` Usage is recorded since ${since}; earlier calls are not shown.` : ''}</p>
       </div>
       <div class="flex flex-wrap items-center gap-3">
         ${rangeNav(s.range, dashboardPath)}

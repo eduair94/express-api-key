@@ -347,6 +347,15 @@ function hoursCard(s) {
     })}</div>
       </div>`;
 }
+/** A key's limit in words: "20 requests per second", "1 request every 2 seconds". */
+function speedLimit(minIntervalSeconds) {
+    if (!(minIntervalSeconds > 0))
+        return 'your rate limit';
+    if (minIntervalSeconds > 1)
+        return `1 request every ${minIntervalSeconds} seconds`;
+    const perSecond = Number((1 / minIntervalSeconds).toFixed(1));
+    return `${perSecond} ${perSecond === 1 ? 'request' : 'requests'} per second`;
+}
 /** What the numbers ask the reader to do, most urgent first. */
 function usageNotes(input) {
     var _a;
@@ -372,7 +381,7 @@ function usageNotes(input) {
     }
     if (s.refused.rate >= usageSummary_1.MIN_SAMPLE) {
         notes.push({
-            text: `${(0, html_1.formatCount)(s.refused.rate)} calls were refused for arriving less than ${minIntervalSeconds} s after the previous one. They were not charged. Space your calls out and none is lost.${(labels === null || labels === void 0 ? void 0 : labels.rateHint) ? ` ${labels.rateHint}` : ''}`,
+            text: `${(0, html_1.formatCount)(s.refused.rate)} calls were refused for going over your limit of ${speedLimit(minIntervalSeconds)}. They were not charged. Space your calls out and none is lost.${(labels === null || labels === void 0 ? void 0 : labels.rateHint) ? ` ${labels.rateHint}` : ''}`,
         });
     }
     const checked = s.countries.reduce((sum, c) => sum + c.checked, 0);
@@ -439,8 +448,10 @@ function renderUsageSection(input) {
     ]
         .map((cards) => cards.filter(Boolean))
         .filter((cards) => cards.length);
+    const since = s.recordedSince && (0, html_1.escapeHtml)((0, html_1.formatUtcDate)(s.recordedSince));
+    const noCalls = since ? `No calls since ${since}, when usage began to be recorded.` : `No calls in the last ${s.range} days.`;
     const body = empty
-        ? `<p class="mt-6 text-sm ${MUTED}">No calls in the last ${s.range} days. They appear here within seconds of being made.</p>`
+        ? `<p class="mt-6 text-sm ${MUTED}">${noCalls} They appear here within seconds of being made.</p>`
         : `<div class="grid grid-cols-1 sm:grid-cols-2 ${columns} gap-4 mt-6">
       ${tileList.map(tileHtml).join('\n      ')}
     </div>
@@ -456,7 +467,7 @@ function renderUsageSection(input) {
         <h3 id="usageHeading" class="text-lg font-semibold">Usage</h3>
         <p class="text-sm ${MUTED} mt-1">Days are in UTC; today is still running.${s.chargedOnlyBefore && !empty
         ? ` Before ${(0, html_1.escapeHtml)((0, html_1.formatUtcDate)(s.chargedOnlyBefore))} only charged calls were recorded.`
-        : ''}</p>
+        : ''}${since && !empty ? ` Usage is recorded since ${since}; earlier calls are not shown.` : ''}</p>
       </div>
       <div class="flex flex-wrap items-center gap-3">
         ${rangeNav(s.range, dashboardPath)}

@@ -11,9 +11,15 @@ All notable changes to this project will be documented in this file.
   stored one; `perSecond` is the speed enforced.
 - `portalSecret`: shared with that panel, so the limit of unknown keys (20 per 15 minutes) counts each of
   its visitors instead of the panel.
+- `usage.recordedSince`, on the dashboard and in the JSON: the first recorded day, for a key that was in
+  use before the application recorded anything. Those days used to read as zero calls.
 - `createEndpointLabeller(openapi, family?)`: the usage labels of an API that has an OpenAPI document.
 - `npm run pack:sites`: the usage counters in SQLite and the same sums and limits, packed without
   dependencies for sites that do not run on Express or MongoDB.
+
+### Changed
+- The note about calls refused for speed names the limit ("20 requests per second") instead of the time
+  between two calls, which is not the rule where an application allows bursts.
 
 ## [1.11.1] - 2026-12-22
 ### Fixed

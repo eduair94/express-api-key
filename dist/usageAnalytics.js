@@ -100,6 +100,7 @@ class UsageAnalytics {
         this.mongoose = mongoose;
         this.buffer = new Map();
         this.indexReady = false;
+        this.firstDay = null;
         this.lastWarningAt = -Infinity;
         if (typeof (options === null || options === void 0 ? void 0 : options.endpoint) !== 'function') {
             throw new Error('usageAnalytics needs an endpoint classifier');
@@ -227,6 +228,23 @@ class UsageAnalytics {
                 console.warn('[express-api-key] usage analytics write failed; counters dropped');
             }
         }
+    }
+    /**
+     * The first day on file, of any key: before it nobody's calls were recorded.
+     * Today when there is none. The lowest `expireAt` is the oldest day, and it
+     * is the indexed one.
+     */
+    async recordingSince(now = new Date()) {
+        var _a, _b;
+        if (!this.firstDay) {
+            const [oldest] = await this.collection()
+                .find({}, { projection: { _id: 0, day: 1 }, maxTimeMS: 5000 })
+                .sort({ expireAt: 1 })
+                .limit(1)
+                .toArray();
+            this.firstDay = (_a = oldest === null || oldest === void 0 ? void 0 : oldest.day) !== null && _a !== void 0 ? _a : null;
+        }
+        return (_b = this.firstDay) !== null && _b !== void 0 ? _b : utcDay(now);
     }
     /** A key's recorded days, oldest first. Read by _id: no scan, no index. */
     async read(keyId, now = new Date()) {

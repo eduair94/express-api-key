@@ -184,7 +184,8 @@ Counters are added up in memory and written every 5 s, one document per key and 
 `apikey_usage_daily` (kept 190 days). It is reporting, not billing: a crash can lose the last seconds,
 and a failed write is dropped, never retried. No path, parameter or key is stored. With
 `usageAccounting` also on, `accountingCategory` / `accountingLabel` map its categories to endpoint
-labels, so charges recorded before analytics was enabled are shown as well.
+labels, so charges recorded before analytics was enabled are shown as well. Without it, a key older than
+the first recorded day is told since when its usage is recorded, instead of being shown zeros.
 
 ### 6. The key as JSON, for a panel in another application (optional)
 
@@ -201,7 +202,7 @@ labels, so charges recorded before analytics was enabled are shown as well.
 None of these uses the balance. No answer holds the key, only its last characters.
 
 Call it from the panel's server, never from a browser. That server names each visitor, so one person
-guessing keys does not lock out the rest: `x-portal-visitor`, `x-portal-ts` (unix seconds) and
+guessing keys does not lock out the rest (an unsigned address is only refused its unknown keys): `x-portal-visitor`, `x-portal-ts` (unix seconds) and
 `x-portal-sig`, the hex HMAC-SHA256 of `<ts>.<visitor>` with the `portalSecret` both sides share
 (by default `portalSecretFrom(subscriptionInternalSecret)`).
 

@@ -51,11 +51,6 @@ export interface KeyApiOptions {
   };
 }
 
-/** Whom the limit of unknown keys counts: the visitor the panel names, or the address the request came from. */
-const visitorOf = (req: Request, secret: string): string => {
-  const visitor = signedVisitor((name) => req.header(name), secret);
-  return visitor ? `portal ${visitor}` : `address ${req.ip}`;
-};
 
 const iso = (date: Date | null | undefined): string | null => (date ? new Date(date).toISOString() : null);
 
@@ -152,12 +147,16 @@ export function mountKeyApi(router: Router, options: KeyApiOptions): void {
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         res.setHeader("Cache-Control", "no-store");
-        const visitor = visitorOf(req, portalSecret);
-        if (wrongKeys.spent(visitor)) return res.status(429).json({ error: "Too many unknown keys" });
+        const tooMany = () => res.status(429).json({ error: "Too many unknown keys" });
+        // The visitor the panel names is one person, who waits after too many. An
+        // address can be everybody (a proxy in front): there, a real key still passes.
+        const named = signedVisitor((name) => req.header(name), portalSecret);
+        const visitor = named ? `portal ${named}` : `address ${req.ip}`;
+        if (named && wrongKeys.spent(visitor)) return tooMany();
         const typed = req.header("x-api-key") || req.header(headerName) || "";
         const key = typed && typed.length <= 200 ? await keys.findOne({ key: typed }).select("-usageAccounting") : null;
         if (!key) {
-          wrongKeys.tooMany(visitor);
+          if (wrongKeys.tooMany(visitor)) return tooMany();
           return res.status(401).json({ error: "Unknown API key" });
         }
         return await answer(key, req, res);

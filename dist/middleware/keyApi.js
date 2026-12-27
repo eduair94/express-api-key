@@ -23,11 +23,6 @@ const DAY_MS = 86400000;
 const REFILL_DAYS = 30;
 /** Unknown keys one visitor may send in a quarter of an hour. */
 const WRONG_KEYS = 20;
-/** Whom the limit of unknown keys counts: the visitor the panel names, or the address the request came from. */
-const visitorOf = (req, secret) => {
-    const visitor = (0, panelRequest_1.signedVisitor)((name) => req.header(name), secret);
-    return visitor ? `portal ${visitor}` : `address ${req.ip}`;
-};
 const iso = (date) => (date ? new Date(date).toISOString() : null);
 /** The limits of a key as the middleware applies them to its next call. */
 function factsOf(key, role, now) {
@@ -118,13 +113,18 @@ function mountKeyApi(router, options) {
     const withKey = (answer) => async (req, res, next) => {
         try {
             res.setHeader("Cache-Control", "no-store");
-            const visitor = visitorOf(req, portalSecret);
-            if (wrongKeys.spent(visitor))
-                return res.status(429).json({ error: "Too many unknown keys" });
+            const tooMany = () => res.status(429).json({ error: "Too many unknown keys" });
+            // The visitor the panel names is one person, who waits after too many. An
+            // address can be everybody (a proxy in front): there, a real key still passes.
+            const named = (0, panelRequest_1.signedVisitor)((name) => req.header(name), portalSecret);
+            const visitor = named ? `portal ${named}` : `address ${req.ip}`;
+            if (named && wrongKeys.spent(visitor))
+                return tooMany();
             const typed = req.header("x-api-key") || req.header(headerName) || "";
             const key = typed && typed.length <= 200 ? await keys.findOne({ key: typed }).select("-usageAccounting") : null;
             if (!key) {
-                wrongKeys.tooMany(visitor);
+                if (wrongKeys.tooMany(visitor))
+                    return tooMany();
                 return res.status(401).json({ error: "Unknown API key" });
             }
             return await answer(key, req, res);

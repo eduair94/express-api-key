@@ -130,6 +130,13 @@ async function main() {
     const hostile = await call('/dashboard?days[$gt]=1').expect(200)
     assert.ok(hostile.text.includes('aria-current="true">30 days'))
 
+    // A key older than the records: what came before is unknown, not zero.
+    assert.ok(!page.text.includes('Usage is recorded since'), 'a key made today has nothing missing')
+    await model.collection.updateOne({ key: 'synthetic-other' }, { $set: { createdAt: new Date(Date.now() - 40 * 86_400_000) } })
+    const older = await call('/dashboard?days=7', 'synthetic-other').expect(200)
+    assert.match(older.text, /No calls since [^<]+, when usage began to be recorded\./)
+    assert.equal(await usage.recordingSince(), new Date().toISOString().slice(0, 10))
+
     const css = await request(app).get('/dashboard/css').expect(200)
     assert.match(css.headers['content-type'], /text\/css/)
     assert.ok(css.text.includes('.gradient-primary'))
