@@ -4,7 +4,8 @@
  * sharp at any width, and every chart has its numbers in a table as well.
  */
 
-import { CARD_CLASS, escapeHtml, formatCount, formatShare, formatUtcDate } from './html'
+import { CARD_CLASS, escapeHtml, formatCount, formatDecimal, formatShare, formatUtcDate } from './html'
+import { lang, locale, t } from './i18n'
 import type { UsageAnalyticsLabels } from '../usageAnalytics'
 import {
   MIN_SAMPLE,
@@ -27,6 +28,12 @@ export interface UsageSectionInput {
   balanceCarriesOver?: boolean
   /** The key's rate limit, for the "refused" note. */
   minIntervalSeconds: number
+  /** Where the CSV is served; default `${dashboardPath}/usage.csv`. */
+  csvPath?: string
+  /** True when `renewLink` stays on this page instead of opening a checkout. */
+  renewInPage?: boolean
+  /** False when the page brings {@link USAGE_TOOLTIP_JS} itself. Default true. */
+  inlineScript?: boolean
 }
 
 // One colour per entity, checked for colour-blind separation on both surfaces.
@@ -40,7 +47,7 @@ const ROW = 'border-t border-slate-200 dark:border-slate-700'
 const MAX_COUNTRIES = 8
 
 function shortDate(day: string): string {
-  return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString(locale(), { month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
 
 /** As {@link shortDate}, with the year once "Dec 1" could be read as a past or a nearer one. */
@@ -52,12 +59,12 @@ function forecastDate(day: string, now = new Date()): string {
 /** "840 ms", "1.4 s". */
 export function formatDuration(ms: number | null): string {
   if (ms === null) return '—'
-  return ms < 1000 ? `${ms} ms` : `${Number((ms / 1000).toFixed(1))} s`
+  return ms < 1000 ? `${ms} ms` : `${formatDecimal(ms / 1000)} s`
 }
 
 function compact(x: number): string {
-  if (x >= 1_000_000) return `${Number((x / 1_000_000).toFixed(1))}M`
-  if (x >= 10_000) return `${Number((x / 1_000).toFixed(1))}K`
+  if (x >= 1_000_000) return `${formatDecimal(x / 1_000_000)}M`
+  if (x >= 10_000) return `${formatDecimal(x / 1_000)}K`
   return formatCount(x)
 }
 
@@ -69,17 +76,18 @@ export function niceMax(max: number): number {
   return step * power
 }
 
-let regionNames: { of(code: string): string | undefined } | null | undefined
+type RegionNames = { of(code: string): string | undefined } | null
+const regionNames = new Map<string, RegionNames>()
 function countryName(region: string): string {
-  if (regionNames === undefined) {
+  if (!regionNames.has(lang())) {
+    let names: RegionNames = null
     try {
-      regionNames = new (Intl as any).DisplayNames(['en'], { type: 'region' })
-    } catch {
-      regionNames = null
-    }
+      names = new (Intl as any).DisplayNames([locale()], { type: 'region' })
+    } catch { /* the code is shown */ }
+    regionNames.set(lang(), names)
   }
   try {
-    return regionNames?.of(region) ?? region
+    return regionNames.get(lang())?.of(region) ?? region
   } catch {
     return region
   }
@@ -88,9 +96,11 @@ function countryName(region: string): string {
 function delta(current: number, previous: number | null, range: number): string {
   if (previous === null || previous === 0) return ''
   const change = (current - previous) / previous
-  const text =
-    Math.abs(change) < 0.005 ? 'Same as' : `${change > 0 ? '+' : '−'}${formatShare(Math.abs(current - previous), previous)} vs`
-  return `${text} the previous ${range} days`
+  if (Math.abs(change) < 0.005) return t('Same as the previous {days} days', { days: range })
+  return t('{change} vs the previous {days} days', {
+    change: `${change > 0 ? '+' : '−'}${formatShare(Math.abs(current - previous), previous)}`,
+    days: range,
+  })
 }
 
 interface Tile {
@@ -111,47 +121,50 @@ function tileHtml({ label, value, notes }: Tile): string {
 }
 
 function balanceTile(forecast: UsageForecast | null): Tile {
-  const label = 'Your balance lasts'
+  const label = t('Your balance lasts')
   if (!forecast) {
-    return { label, value: '—', notes: ['Shown after one full day of charged requests.'] }
+    return { label, value: '—', notes: [t('Shown after one full day of charged requests.')] }
   }
-  const pace = `About ${formatCount(forecast.perDay)} requests a day over the last ${
-    forecast.paceDays === 1 ? 'full day' : `${forecast.paceDays} days`
-  }, or ${formatCount(forecast.per30Days)} for 30 days.`
-  if (forecast.remaining <= 0) return { label, value: 'Used up', notes: [pace] }
+  const pace = t(
+    forecast.paceDays === 1
+      ? 'About {perDay} requests a day over the last full day, or {per30Days} for 30 days.'
+      : 'About {perDay} requests a day over the last {days} days, or {per30Days} for 30 days.',
+    { perDay: formatCount(forecast.perDay), per30Days: formatCount(forecast.per30Days), days: forecast.paceDays },
+  )
+  if (forecast.remaining <= 0) return { label, value: t('Used up'), notes: [pace] }
   if (forecast.runsShort) {
     return {
       label,
-      value: forecast.runsOutOn ? `Until ${forecastDate(forecast.runsOutOn)}` : 'Over 3 years',
+      value: forecast.runsOutOn ? t('Until {date}', { date: forecastDate(forecast.runsOutOn) }) : t('Over 3 years'),
       notes: [pace],
     }
   }
   return {
     label,
-    value: `Past ${forecastDate(forecast.endsOn!)}`,
+    value: t('Past {date}', { date: forecastDate(forecast.endsOn!) }),
     notes: [pace],
   }
 }
 
 function tiles({ summary: s, forecast, labels }: UsageSectionInput): Tile[] {
   const checked = s.verdicts.positive + s.verdicts.negative
-  const items = labels?.items ?? 'items'
+  const items = labels?.items ?? t('items')
   const result: Tile[] = [
-    { label: 'Calls', value: formatCount(s.calls), notes: [delta(s.calls, s.previousCalls, s.range)] },
+    { label: t('Calls'), value: formatCount(s.calls), notes: [delta(s.calls, s.previousCalls, s.range)] },
     {
-      label: 'Requests charged',
+      label: t('Requests charged'),
       value: formatCount(s.charged),
       notes: [
-        s.calls > s.charged ? `${formatCount(s.calls - s.charged)} calls were free` : '',
+        s.calls > s.charged ? t('{n} calls were free', { n: formatCount(s.calls - s.charged) }) : '',
         delta(s.charged, s.previousCharged, s.range),
       ],
     },
   ]
   if (checked) {
     result.push({
-      label: labels?.positive ?? 'Found',
+      label: labels?.positive ?? t('Found'),
       value: formatShare(s.verdicts.positive, checked),
-      notes: [`${formatCount(s.verdicts.positive)} of ${formatCount(checked)} ${items} checked`],
+      notes: [t('{found} of {checked} {items} checked', { found: formatCount(s.verdicts.positive), checked: formatCount(checked), items })],
     })
   }
   result.push(balanceTile(forecast))
@@ -160,9 +173,12 @@ function tiles({ summary: s, forecast, labels }: UsageSectionInput): Tile[] {
 
 function tooltip(point: UsageDayPoint): string {
   const free = point.calls - point.charged
-  return `${shortDate(point.day)}: ${formatCount(point.calls)} calls, ${formatCount(point.charged)} charged${
-    free > 0 ? `, ${formatCount(free)} free` : ''
-  }`
+  return t(free > 0 ? '{day}: {calls} calls, {charged} charged, {free} free' : '{day}: {calls} calls, {charged} charged', {
+    day: shortDate(point.day),
+    calls: formatCount(point.calls),
+    charged: formatCount(point.charged),
+    free: formatCount(free),
+  })
 }
 
 interface Bar {
@@ -204,15 +220,16 @@ function columnChart(options: { bars: Bar[]; ariaLabel: string; axis: string[]; 
         </div>`
 }
 
-const LEGEND = [
-  ['Charged', CHARGED],
-  ['Free', FREE],
-]
-  .map(
-    ([label, color]) =>
-      `<span class="inline-flex items-center gap-2"><span class="w-3 h-3 rounded-sm ${color}" aria-hidden="true"></span>${label}</span>`,
-  )
-  .join('')
+const legend = (): string =>
+  [
+    [t('Charged'), CHARGED],
+    [t('Free'), FREE],
+  ]
+    .map(
+      ([label, color]) =>
+        `<span class="inline-flex items-center gap-2"><span class="w-3 h-3 rounded-sm ${color}" aria-hidden="true"></span>${label}</span>`,
+    )
+    .join('')
 
 function dailyChart(s: UsageSummary): string {
   const free = s.calls > s.charged
@@ -225,22 +242,22 @@ function dailyChart(s: UsageSummary): string {
         { value: point.calls - point.charged, color: FREE },
       ],
     })),
-    ariaLabel: `Calls per day over the last ${s.range} days. Busiest day: ${tooltip(peak)}.`,
-    axis: [shortDate(s.days[0].day), shortDate(s.days[Math.floor(s.days.length / 2)].day), 'Today'],
+    ariaLabel: t('Calls per day over the last {days} days. Busiest day: {peak}.', { days: s.range, peak: tooltip(peak) }),
+    axis: [shortDate(s.days[0].day), shortDate(s.days[Math.floor(s.days.length / 2)].day), t('Today')],
     height: 'h-48',
   })
   return `<div class="mt-6">
       <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 mb-3">
-        <h4 class="font-semibold">Calls per day</h4>
-        <div class="flex gap-4 text-sm ${MUTED}">${free ? LEGEND : ''}</div>
+        <h4 class="font-semibold">${t('Calls per day')}</h4>
+        <div class="flex gap-4 text-sm ${MUTED}">${free ? legend() : ''}</div>
       </div>
       ${chart}
       <details class="mt-3 text-sm">
-        <summary class="cursor-pointer ${MUTED} focus-ring rounded w-fit">Show the numbers by day</summary>
+        <summary class="cursor-pointer ${MUTED} focus-ring rounded w-fit">${t('Show the numbers by day')}</summary>
         <div class="mt-3 overflow-auto max-h-80">
           <table class="w-full text-left">
-            <caption class="sr-only">Calls and charged requests per day (UTC)</caption>
-            <thead class="text-xs uppercase tracking-wide ${MUTED}"><tr><th scope="col" class="${TH}">Day (UTC)</th><th scope="col" class="${TH} text-right">Calls</th><th scope="col" class="${TH} text-right">Charged</th></tr></thead>
+            <caption class="sr-only">${t('Calls and charged requests per day (UTC)')}</caption>
+            <thead class="text-xs uppercase tracking-wide ${MUTED}"><tr><th scope="col" class="${TH}">${t('Day (UTC)')}</th><th scope="col" class="${TH} text-right">${t('Calls')}</th><th scope="col" class="${TH} text-right">${t('Charged')}</th></tr></thead>
             <tbody>${[...s.days]
               .reverse()
               .map(
@@ -263,9 +280,9 @@ const WIDE_CELL = 'hidden lg:table-cell'
 function endpointDetails(r: EndpointRow): string {
   if (!r.detailed) return ''
   const line = [
-    `${formatCount(r.notFound)} not found`,
-    r.badRequests ? `${formatCount(r.badRequests)} bad requests` : '',
-    r.failed ? `${formatCount(r.failed)} failed` : '',
+    t('{n} not found', { n: formatCount(r.notFound) }),
+    r.badRequests ? t('{n} bad requests', { n: formatCount(r.badRequests) }) : '',
+    r.failed ? t('{n} failed', { n: formatCount(r.failed) }) : '',
     r.avgMs === null ? '' : formatDuration(r.avgMs),
   ]
   return `<span class="block lg:hidden mt-1 font-sans text-xs ${MUTED}">${line.filter(Boolean).join(' · ')}</span>`
@@ -286,17 +303,20 @@ function endpointRow(r: EndpointRow, total: number): string {
 }
 
 function endpointTable(s: UsageSummary): string {
-  const heads = ['Calls', 'Charged']
-  const wideHeads = ['Share', 'Not found', 'Bad request', 'Failed', 'Avg. time']
+  const heads: Array<[label: string, extra: string]> = [
+    [t('Calls'), ''],
+    [t('Charged'), 'max-lg:pr-0'],
+  ]
+  const wideHeads = [t('Share'), t('Not found'), t('Bad request'), t('Failed'), t('Avg. time')]
   const head = (label: string, extra: string) =>
     `<th scope="col" class="${TH} text-right last:pr-0 ${extra}">${label}</th>`
   return `<div class="mt-8">
-      <h4 class="font-semibold">Calls by endpoint</h4>
+      <h4 class="font-semibold">${t('Calls by endpoint')}</h4>
       <div class="mt-3">
         <table class="w-full text-sm text-left">
           <thead class="text-xs uppercase tracking-wide ${MUTED}">
-            <tr><th scope="col" class="${TH}">Endpoint</th>${heads
-              .map((label) => head(label, label === 'Charged' ? 'max-lg:pr-0' : ''))
+            <tr><th scope="col" class="${TH}">${t('Endpoint')}</th>${heads
+              .map(([label, extra]) => head(label, extra))
               .join('')}${wideHeads.map((label) => head(label, WIDE_CELL)).join('')}</tr>
           </thead>
           <tbody>
@@ -304,7 +324,7 @@ function endpointTable(s: UsageSummary): string {
           </tbody>
         </table>
       </div>
-      <p class="text-xs ${MUTED} mt-2">Bad request: a malformed call, never charged. Failed: we could not answer, never charged.</p>
+      <p class="text-xs ${MUTED} mt-2">${t('Bad request: a malformed call, never charged. Failed: we could not answer, never charged.')}</p>
     </div>`
 }
 
@@ -326,21 +346,25 @@ function splitBar(parts: Array<{ label: string; value: number; color: string }>)
 function sourceCard(s: UsageSummary, labels: UsageAnalyticsLabels | undefined): string {
   const { stored, live, storedFree } = s.source
   if (!stored && !live) return ''
-  const items = labels?.items ?? 'items'
+  const items = labels?.items ?? t('items')
   const asked = s.verdicts.noRecord + stored
   const lines = [
-    storedFree ? `Database answers saved you ${formatCount(storedFree)} requests.` : '',
+    storedFree ? t('Database answers saved you {n} requests.', { n: formatCount(storedFree) }) : '',
     s.verdicts.noRecord >= MIN_SAMPLE
-      ? `${formatCount(s.verdicts.noRecord)} ${items} you asked the database for had no record (${formatShare(s.verdicts.noRecord, asked)}).`
+      ? t('{n} {items} you asked the database for had no record ({share}).', {
+          n: formatCount(s.verdicts.noRecord),
+          items,
+          share: formatShare(s.verdicts.noRecord, asked),
+        })
       : '',
     // Advice only for who would gain from it.
     live > stored && live >= MIN_SAMPLE ? (labels?.storedHint ?? '') : '',
   ].filter(Boolean)
   return `<div class="${SUBCARD}">
-        <h4 class="font-semibold">Database or live</h4>
+        <h4 class="font-semibold">${t('Database or live')}</h4>
         ${splitBar([
-          { label: 'From our database', value: stored, color: FREE },
-          { label: 'Checked live', value: live, color: CHARGED },
+          { label: t('From our database'), value: stored, color: FREE },
+          { label: t('Checked live'), value: live, color: CHARGED },
         ])}
         ${lines.map((line) => `<p class="text-sm ${MUTED} mt-3">${escapeHtml(line)}</p>`).join('')}
       </div>`
@@ -354,16 +378,16 @@ function countryCard(s: UsageSummary, labels: UsageAnalyticsLabels | undefined):
     { region: '', positive: 0, checked: 0 },
   )
   const rows = rest.checked ? [...top, rest] : top
-  const items = labels?.items ?? 'items'
+  const items = labels?.items ?? t('items')
   return `<div class="${SUBCARD}">
-        <h4 class="font-semibold">Results by country</h4>
+        <h4 class="font-semibold">${t('Results by country')}</h4>
         <table class="w-full text-sm text-left mt-3">
-          <thead class="text-xs uppercase tracking-wide ${MUTED}"><tr><th scope="col" class="${TH}">Country</th><th scope="col" class="${TH} text-right">${escapeHtml(items)}</th><th scope="col" class="pb-2 font-medium text-right">${escapeHtml(labels?.positive ?? 'Found')}</th></tr></thead>
+          <thead class="text-xs uppercase tracking-wide ${MUTED}"><tr><th scope="col" class="${TH}">${t('Country')}</th><th scope="col" class="${TH} text-right">${escapeHtml(items)}</th><th scope="col" class="pb-2 font-medium text-right">${escapeHtml(labels?.positive ?? t('Found'))}</th></tr></thead>
           <tbody>${rows
             .map(
               (c) =>
                 `<tr class="${ROW}"><th scope="row" class="py-2 pr-4 font-normal">${escapeHtml(
-                  c.region ? countryName(c.region) : `${s.countries.length - MAX_COUNTRIES} more`,
+                  c.region ? countryName(c.region) : t('{n} more', { n: s.countries.length - MAX_COUNTRIES }),
                 )}</th><td class="py-2 pr-4 text-right tabular-nums">${formatCount(c.checked)}</td><td class="py-2 text-right tabular-nums">${formatShare(c.positive, c.checked)}</td></tr>`,
             )
             .join('')}</tbody>
@@ -374,15 +398,15 @@ function countryCard(s: UsageSummary, labels: UsageAnalyticsLabels | undefined):
 function speedCard(s: UsageSummary): string {
   if (!s.delivered && !s.refused.rate) return ''
   const facts: Array<[string, string]> = [
-    ['Average answer time', formatDuration(s.avgMs)],
-    ['95% of answers within', s.p95Ms === null ? (s.delivered ? 'over 30 s' : '—') : formatDuration(s.p95Ms)],
-    ['Failed on our side, not charged', `${formatCount(s.failed)} (${formatShare(s.failed, s.delivered)})`],
-    ['You disconnected before the answer', formatCount(s.aborted)],
-    ['Refused: over your rate limit', formatCount(s.refused.rate)],
-    ['Refused: no balance or expired key', formatCount(s.refused.quota + s.refused.expired)],
+    [t('Average answer time'), formatDuration(s.avgMs)],
+    [t('95% of answers within'), s.p95Ms === null ? (s.delivered ? t('over 30 s') : '—') : formatDuration(s.p95Ms)],
+    [t('Failed on our side, not charged'), `${formatCount(s.failed)} (${formatShare(s.failed, s.delivered)})`],
+    [t('You disconnected before the answer'), formatCount(s.aborted)],
+    [t('Refused: over your rate limit'), formatCount(s.refused.rate)],
+    [t('Refused: no balance or expired key'), formatCount(s.refused.quota + s.refused.expired)],
   ]
   return `<div class="${SUBCARD}">
-        <h4 class="font-semibold">Speed and reliability</h4>
+        <h4 class="font-semibold">${t('Speed and reliability')}</h4>
         <dl class="mt-3 text-sm">${facts
           .map(
             ([label, value]) =>
@@ -398,14 +422,14 @@ function hoursCard(s: UsageSummary): string {
   const label = (hour: number) => `${String(hour).padStart(2, '0')}:00`
   const peak = s.hours.indexOf(Math.max(...s.hours))
   return `<div class="${SUBCARD}">
-        <h4 class="font-semibold">Calls by hour (UTC)</h4>
-        <p class="text-sm ${MUTED} mt-1">Busiest at ${label(peak)}, with ${formatShare(s.hours[peak], total)} of your calls.</p>
+        <h4 class="font-semibold">${t('Calls by hour (UTC)')}</h4>
+        <p class="text-sm ${MUTED} mt-1">${t('Busiest at {hour}, with {share} of your calls.', { hour: label(peak), share: formatShare(s.hours[peak], total) })}</p>
         <div class="mt-3">${columnChart({
           bars: s.hours.map((value, hour) => ({
-            tip: `${label(hour)} UTC: ${formatCount(value)} calls`,
+            tip: t('{hour} UTC: {calls} calls', { hour: label(hour), calls: formatCount(value) }),
             parts: [{ value, color: CHARGED }],
           })),
-          ariaLabel: `Calls by hour of the day in UTC. ${s.hours.map((v, h) => `${label(h)} ${formatCount(v)}`).join(', ')}.`,
+          ariaLabel: `${t('Calls by hour of the day in UTC.')} ${s.hours.map((v, h) => `${label(h)} ${formatCount(v)}`).join(', ')}.`,
           axis: ['00:00', '12:00', '23:00'],
           height: 'h-28',
         })}</div>
@@ -424,23 +448,34 @@ export function usageNotes(input: UsageSectionInput): Note[] {
   const renew = (label: string) => (renewLink ? { href: renewLink, label } : undefined)
   if (f && f.remaining > 0 && f.runsShort && f.runsOutOn && f.endsOn) {
     notes.push({
-      text: `At this pace your ${formatCount(f.remaining)} remaining requests run out around ${forecastDate(f.runsOutOn)}, before ${forecastDate(f.endsOn)}, when your current period ends.`,
-      link: renew('Add credits'),
+      text: t(
+        'At this pace your {n} remaining requests run out around {date}, before {end}, when your current period ends.',
+        { n: formatCount(f.remaining), date: forecastDate(f.runsOutOn), end: forecastDate(f.endsOn) },
+      ),
+      link: renew(t('Add credits')),
     })
   } else if (f && f.leftOver && f.leftOver > f.remaining * 0.1 && f.endsOn) {
     notes.push({
-      text: `At this pace about ${formatCount(f.leftOver)} requests will still be unused on ${forecastDate(f.endsOn)}, when your current period ends.${input.balanceCarriesOver && renewLink ? ' A renewal keeps them.' : ''}`,
+      text: `${t('At this pace about {n} requests will still be unused on {date}, when your current period ends.', {
+        n: formatCount(f.leftOver),
+        date: forecastDate(f.endsOn),
+      })}${input.balanceCarriesOver && renewLink ? ` ${t('A renewal keeps them.')}` : ''}`,
     })
   }
   if (s.refused.quota + s.refused.expired > 0) {
     notes.push({
-      text: `${formatCount(s.refused.quota + s.refused.expired)} calls were refused because the key had no balance or had expired.`,
-      link: renew('Renew'),
+      text: t('{n} calls were refused because the key had no balance or had expired.', {
+        n: formatCount(s.refused.quota + s.refused.expired),
+      }),
+      link: renew(t('Renew')),
     })
   }
   if (s.refused.rate >= MIN_SAMPLE) {
     notes.push({
-      text: `${formatCount(s.refused.rate)} calls were refused for arriving less than ${minIntervalSeconds} s after the previous one. They were not charged. Space your calls out and none is lost.${labels?.rateHint ? ` ${labels.rateHint}` : ''}`,
+      text: `${t(
+        '{n} calls were refused for arriving less than {seconds} s after the previous one. They were not charged. Space your calls out and none is lost.',
+        { n: formatCount(s.refused.rate), seconds: Number(minIntervalSeconds.toFixed(2)).toLocaleString(locale()) },
+      )}${labels?.rateHint ? ` ${labels.rateHint}` : ''}`,
     })
   }
   const checked = s.countries.reduce((sum, c) => sum + c.checked, 0)
@@ -450,20 +485,26 @@ export function usageNotes(input: UsageSectionInput): Note[] {
     .sort((a, b) => a.positive / a.checked - b.positive / b.checked)[0]
   if (weakest) {
     notes.push({
-      text: `${countryName(weakest.region)} is your weakest list: ${formatShare(weakest.positive, weakest.checked)} ${(labels?.positive ?? 'Found').replace(/^./, (c) => c.toLowerCase())}, against ${formatShare(positive, checked)} across all countries.`,
+      text: t('{country} is your weakest list: {share} {found}, against {average} across all countries.', {
+        country: countryName(weakest.region),
+        share: formatShare(weakest.positive, weakest.checked),
+        found: (labels?.positive ?? t('Found')).replace(/^./, (c) => c.toLowerCase()),
+        average: formatShare(positive, checked),
+      }),
     })
   }
   return notes
 }
 
-function notesHtml(notes: Note[]): string {
+function notesHtml(notes: Note[], inPage: boolean | undefined): string {
+  const target = inPage ? '' : ' target="_blank" rel="noopener noreferrer"'
   if (!notes.length) return ''
   return `<ul class="mt-6 space-y-2 p-4 sm:p-5 bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-800 rounded-xl text-sm">${notes
     .map(
       (note) =>
         `<li>${escapeHtml(note.text)}${
           note.link
-            ? ` <a href="${escapeHtml(note.link.href)}" target="_blank" rel="noopener noreferrer" class="font-semibold underline underline-offset-2 text-indigo-700 dark:text-indigo-300 focus-ring rounded">${escapeHtml(note.link.label)}</a>`
+            ? ` <a href="${escapeHtml(note.link.href)}"${target} class="font-semibold underline underline-offset-2 text-indigo-700 dark:text-indigo-300 focus-ring rounded">${escapeHtml(note.link.label)}</a>`
             : ''
         }</li>`,
     )
@@ -476,16 +517,19 @@ function rangeNav(range: number, dashboardPath: string): string {
     const tone = current
       ? 'bg-indigo-600 text-white'
       : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-    return `<a href="${escapeHtml(dashboardPath)}?days=${days}#usage" class="px-3 py-2 rounded-md font-medium transition-colors focus-ring ${tone}"${current ? ' aria-current="true"' : ''}>${days} days</a>`
+    return `<a href="${escapeHtml(dashboardPath)}?days=${days}#usage" class="px-3 py-2 rounded-md font-medium transition-colors focus-ring ${tone}"${current ? ' aria-current="true"' : ''}>${t('{n} days', { n: days })}</a>`
   }).join('')
-  return `<nav class="flex gap-1 p-1 border border-slate-200 dark:border-slate-700 rounded-lg text-sm" aria-label="Period">${links}</nav>`
+  return `<nav class="flex gap-1 p-1 border border-slate-200 dark:border-slate-700 rounded-lg text-sm" aria-label="${t('Period')}">${links}</nav>`
 }
 
-const TOOLTIP_SCRIPT = `<div id="usageTip" class="fixed z-50 hidden pointer-events-none px-3 py-2 rounded-md bg-slate-900 text-white text-xs shadow-lg max-w-[16rem]"></div>
-    <script>
-      (function () {
+const TOOLTIP_BOX =
+  '<div id="usageTip" class="fixed z-50 hidden pointer-events-none px-3 py-2 rounded-md bg-slate-900 text-white text-xs shadow-lg max-w-[16rem]"></div>'
+
+/** Names the bar under the pointer. The panel serves it in a file, for sites whose policy forbids inline scripts. */
+export const USAGE_TOOLTIP_JS = `(function () {
         var section = document.getElementById('usage');
         var tip = document.getElementById('usageTip');
+        if (!section || !tip) return;
         function hide() { tip.classList.add('hidden'); }
         section.addEventListener('pointermove', show);
         section.addEventListener('pointerdown', show);
@@ -500,8 +544,7 @@ const TOOLTIP_SCRIPT = `<div id="usageTip" class="fixed z-50 hidden pointer-even
           tip.style.left = Math.max(8, left) + 'px';
           tip.style.top = Math.max(8, event.clientY - tip.offsetHeight - 12) + 'px';
         }
-      })();
-    </script>`
+      })();`
 
 export function renderUsageSection(input: UsageSectionInput): string {
   const { summary: s, dashboardPath, labels } = input
@@ -516,29 +559,32 @@ export function renderUsageSection(input: UsageSectionInput): string {
     .map((cards) => cards.filter(Boolean))
     .filter((cards) => cards.length)
   const body = empty
-    ? `<p class="mt-6 text-sm ${MUTED}">No calls in the last ${s.range} days. They appear here within seconds of being made.</p>`
+    ? `<p class="mt-6 text-sm ${MUTED}">${t('No calls in the last {days} days. They appear here within seconds of being made.', { days: s.range })}</p>`
     : `<div class="grid grid-cols-1 sm:grid-cols-2 ${columns} gap-4 mt-6">
       ${tileList.map(tileHtml).join('\n      ')}
     </div>
-    ${notesHtml(usageNotes(input))}
+    ${notesHtml(usageNotes(input), input.renewInPage)}
     ${dailyChart(s)}
     ${endpointTable(s)}
     ${stacks.length ? `<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-8">${stacks.map((cards) => `<div class="min-w-0 space-y-4">${cards.join('\n      ')}</div>`).join('')}</div>` : ''}
-    ${TOOLTIP_SCRIPT}`
+    ${TOOLTIP_BOX}${input.inlineScript === false ? '' : `
+    <script>
+      ${USAGE_TOOLTIP_JS}
+    </script>`}`
   return `
   <section id="usage" class="${CARD_CLASS}" aria-labelledby="usageHeading">
     <div class="flex flex-wrap items-start justify-between gap-4">
       <div class="min-w-0">
-        <h3 id="usageHeading" class="text-lg font-semibold">Usage</h3>
-        <p class="text-sm ${MUTED} mt-1">Days are in UTC; today is still running.${
+        <h3 id="usageHeading" class="text-lg font-semibold">${t('Usage')}</h3>
+        <p class="text-sm ${MUTED} mt-1">${t('Days are in UTC; today is still running.')}${
           s.chargedOnlyBefore && !empty
-            ? ` Before ${escapeHtml(formatUtcDate(s.chargedOnlyBefore))} only charged calls were recorded.`
+            ? ` ${escapeHtml(t('Before {date} only charged calls were recorded.', { date: formatUtcDate(s.chargedOnlyBefore) }))}`
             : ''
         }</p>
       </div>
       <div class="flex flex-wrap items-center gap-3">
         ${rangeNav(s.range, dashboardPath)}
-        ${empty ? '' : `<a href="${escapeHtml(dashboardPath)}/usage.csv?days=${s.range}" download class="px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-lg text-sm font-medium text-indigo-600 dark:text-indigo-400 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors focus-ring">Download CSV</a>`}
+        ${empty ? '' : `<a href="${escapeHtml(input.csvPath ?? `${dashboardPath}/usage.csv`)}?days=${s.range}" download class="px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-lg text-sm font-medium text-indigo-600 dark:text-indigo-400 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors focus-ring">${t('Download CSV')}</a>`}
       </div>
     </div>
     ${body}

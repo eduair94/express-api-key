@@ -70,7 +70,7 @@ function answer(purchases: unknown) {
   assert.ok(!html.includes('<script>'), 'description escaped')
   assert.ok(html.includes('&lt;script&gt;'))
   assert.ok(html.includes('Crypto &quot;x&quot;'))
-  assert.ok(html.includes('<td class="py-3 pr-4 whitespace-nowrap">—</td>'), 'unreadable date')
+  assert.ok(html.includes('<td class="py-3 pr-4 whitespace-nowrap hidden md:table-cell">—</td>'), 'unreadable date')
   assert.ok(html.includes('scope="col"'), 'table headers for screen readers')
   assert.strictEqual(receiptHref('/dash', 'a:b'), '/dash/receipts/a%3Ab')
 }

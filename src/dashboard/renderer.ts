@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { buildRenewUrl } from './renewLinks';
 import { escapeHtml } from './html';
+import { renderKeyAlert } from './keyAlert';
 import { ComputedDashboardData } from './types';
 
 // Cache templates in memory for performance
@@ -67,43 +68,12 @@ function insightLink(href: string, label: string, tone: 'red' | 'amber'): string
   return ` <a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" class="font-semibold underline underline-offset-2 ${color}">${label}</a>`;
 }
 
-/**
- * A key that has stopped working — expired, or a purchased balance that is
- * spent — gets a banner above the stats saying what happened and what to do.
- * A role-based quota refills by itself every 30 days, so it gets none.
- */
-function generateKeyAlert(data: ComputedDashboardData, renewLink: string | null): string {
-  if (data.revoked) {
-    return `
-    <div id="keyAlert" role="alert" class="mb-6 p-5 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl animate-fade-in">
-      <p class="font-semibold text-red-700 dark:text-red-300">This API key was revoked</p>
-      <p class="text-sm text-red-600 dark:text-red-300 mt-1">Calls with it are refused and it cannot be renewed. Contact support if you think this is a mistake.</p>
-    </div>
-  `;
-  }
+/** What stopped the key, if anything did, for {@link renderKeyAlert}. */
+function keyAlertOf(data: ComputedDashboardData, renewLink: string | null): string {
   const expired = data.keyExpiresDays !== null && data.keyExpiresDays <= 0;
   const spent = data.hasPerKeyQuota && data.remaining <= 0;
-  if (!expired && !spent) return '';
-
-  const title = expired ? 'This API key has expired' : 'No requests left on this key';
-  const body = renewLink
-    ? (expired
-        ? 'Every call is refused until it is renewed. Renewing reactivates this same key — your integration keeps working with no code changes.'
-        : 'Every call is refused until you add credits. They go onto this same key — no code changes.')
-    : 'Every call is refused until it is renewed. Contact support to renew your key.';
-  const action = renewLink
-    ? `<a href="${escapeHtml(renewLink)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold transition-colors focus-ring">${expired ? 'Renew now' : 'Add credits'}</a>`
-    : '';
-
-  return `
-    <div id="keyAlert" role="alert" class="mb-6 flex flex-wrap items-center justify-between gap-4 p-5 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl animate-fade-in">
-      <div class="min-w-0">
-        <p class="font-semibold text-red-700 dark:text-red-300">${title}</p>
-        <p class="text-sm text-red-600 dark:text-red-300 mt-1">${body}</p>
-      </div>
-      ${action}
-    </div>
-  `;
+  const problem = data.revoked ? 'revoked' : expired ? 'expired' : spent ? 'spent' : null;
+  return renderKeyAlert({ problem, renewLink });
 }
 
 /**
@@ -324,7 +294,7 @@ export function renderDashboard(
 
     // Dynamic sections
     addCreditsButton,
-    keyAlert: generateKeyAlert(data, renewLink),
+    keyAlert: keyAlertOf(data, renewLink),
     allowedEndpointsSection: generateAllowedEndpointsSection(data.roleInfo?.allowedEndpoints),
     insightsContent: generateInsightsContent(data, renewLink),
     usageSection: data.usageSection ?? '',
