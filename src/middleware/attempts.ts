@@ -8,6 +8,12 @@ export class Attempts {
     private readonly now: () => number,
   ) {}
 
+  /** Whether there are none left, without counting this one. */
+  spent(visitor: string): boolean {
+    const entry = this.seen.get(visitor)
+    return !!entry && entry.until > this.now() && entry.count >= this.limit
+  }
+
   /** Counts one more. True when it is one too many. */
   tooMany(visitor: string): boolean {
     const now = this.now()

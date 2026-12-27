@@ -6,7 +6,6 @@
  */
 
 import { CARD_CLASS, escapeHtml, formatMoney, formatUtcDate } from './html'
-import { t } from './i18n'
 
 export interface PurchaseRow {
   invoiceId: string
@@ -70,20 +69,15 @@ function receiptCell(dashboardPath: string, row: PurchaseRow): string {
             <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
             </svg>
-            PDF<span class="sr-only"> ${escapeHtml(t('receipt for {id}', { id: row.invoiceId }))}</span>
+            PDF<span class="sr-only"> receipt for ${escapeHtml(row.invoiceId)}</span>
           </a>`
 }
 
-/** Too narrow for five columns, the date and the way it was paid go under the purchase: no sideways scroll. */
-const WIDE_CELL = 'hidden md:table-cell'
-
 function rowHtml(dashboardPath: string, row: PurchaseRow): string {
-  const date = escapeHtml(formatUtcDate(row.purchasedAt || null))
-  const method = escapeHtml(row.paymentMethod)
   return `<tr class="border-t border-slate-100 dark:border-slate-700">
-          <td class="py-3 pr-4 whitespace-nowrap ${WIDE_CELL}">${date}</td>
-          <td class="py-3 pr-4">${escapeHtml(row.description)}<div class="text-xs text-slate-500 dark:text-slate-400 break-all">${escapeHtml(row.invoiceId)}</div><div class="md:hidden text-xs text-slate-500 dark:text-slate-400">${date} · ${method}</div></td>
-          <td class="py-3 pr-4 whitespace-nowrap ${WIDE_CELL}">${method}</td>
+          <td class="py-3 pr-4 whitespace-nowrap">${escapeHtml(formatUtcDate(row.purchasedAt || null))}</td>
+          <td class="py-3 pr-4">${escapeHtml(row.description)}<div class="text-xs text-slate-500 dark:text-slate-400 break-all">${escapeHtml(row.invoiceId)}</div></td>
+          <td class="py-3 pr-4 whitespace-nowrap">${escapeHtml(row.paymentMethod)}</td>
           <td class="py-3 pr-4 text-right whitespace-nowrap tabular-nums">${escapeHtml(formatMoney(row.amount))}</td>
           <td class="py-3 text-right whitespace-nowrap">${receiptCell(dashboardPath, row)}</td>
         </tr>`
@@ -96,16 +90,16 @@ function rowHtml(dashboardPath: string, row: PurchaseRow): string {
 export function renderPurchaseHistory(rows: PurchaseRow[] | null, dashboardPath: string): string {
   if (!rows) return ''
   const body = rows.length
-    ? `<div class="mt-6">
+    ? `<div class="mt-6 overflow-x-auto">
       <table class="w-full text-sm text-left">
-        <caption class="sr-only">${t('Payments on this API key')}</caption>
+        <caption class="sr-only">Payments on this API key</caption>
         <thead class="text-xs uppercase tracking-wide text-slate-500 dark:text-slate-400">
           <tr>
-            <th scope="col" class="pb-2 pr-4 font-medium ${WIDE_CELL}">${t('Date')}</th>
-            <th scope="col" class="pb-2 pr-4 font-medium">${t('Purchase')}</th>
-            <th scope="col" class="pb-2 pr-4 font-medium ${WIDE_CELL}">${t('Paid with')}</th>
-            <th scope="col" class="pb-2 pr-4 font-medium text-right">${t('Amount (USD)')}</th>
-            <th scope="col" class="pb-2 font-medium text-right">${t('Receipt')}</th>
+            <th scope="col" class="pb-2 pr-4 font-medium">Date</th>
+            <th scope="col" class="pb-2 pr-4 font-medium">Purchase</th>
+            <th scope="col" class="pb-2 pr-4 font-medium">Paid with</th>
+            <th scope="col" class="pb-2 pr-4 font-medium text-right">Amount (USD)</th>
+            <th scope="col" class="pb-2 font-medium text-right">Receipt</th>
           </tr>
         </thead>
         <tbody>
@@ -113,14 +107,14 @@ export function renderPurchaseHistory(rows: PurchaseRow[] | null, dashboardPath:
         </tbody>
       </table>
     </div>`
-    : `<p class="mt-4 text-sm text-slate-500 dark:text-slate-400">${t('No payments are on record for this key yet. Keys issued before purchase records were kept have no history here; support can send a receipt for those.')}</p>`
+    : `<p class="mt-4 text-sm text-slate-500 dark:text-slate-400">No payments are on record for this key yet. Keys issued before purchase records were kept have no history here; support can send a receipt for those.</p>`
   return `
   <section class="${CARD_CLASS}" aria-labelledby="purchasesHeading">
     <div class="flex items-start gap-3 min-w-0">
       ${ICON}
       <div class="min-w-0">
-        <h3 id="purchasesHeading" class="text-lg font-semibold">${t('Purchases')}</h3>
-        <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">${t('Every payment on this key, with a PDF receipt for each. Dates are in UTC.')}</p>
+        <h3 id="purchasesHeading" class="text-lg font-semibold">Purchases</h3>
+        <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">Every payment on this key, with a PDF receipt for each. Dates are in UTC.</p>
       </div>
     </div>
     ${body}

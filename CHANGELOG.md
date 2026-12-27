@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.12.0] - 2026-12-27
+### Added
+- `<dashboardPath>/api/*`: what the dashboard shows, as JSON, for a panel that lives in another
+  application: the key's balance and limits, usage and forecast, payments, receipts, the usage file and
+  stopping the renewal. The key travels in `x-api-key` and no answer repeats it. Mounted with
+  `exposeDashboard`.
+- `portalSecret`: shared with that panel, so the limit of unknown keys (20 per 15 minutes) counts each of
+  its visitors instead of the panel.
+- `npm run pack:sites`: the usage counters in SQLite and the same sums and limits, packed without
+  dependencies for sites that do not run on Express or MongoDB.
+
 ## [1.11.1] - 2026-12-22
 ### Fixed
 - A call may use its slot up to 500 ms early (was 250 ms), or half an interval if that is more. Over a

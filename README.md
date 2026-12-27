@@ -183,6 +183,28 @@ and a failed write is dropped, never retried. No path, parameter or key is store
 `usageAccounting` also on, `accountingCategory` / `accountingLabel` map its categories to endpoint
 labels, so charges recorded before analytics was enabled are shown as well.
 
+### 6. The key as JSON, for a panel in another application (optional)
+
+`exposeDashboard` also answers, for the key in `x-api-key` (or in the header the calls use):
+
+| Request | Answer |
+|---|---|
+| `GET <dashboardPath>/api/key?days=7\|30\|90` | Balance, limits, usage, forecast, payments and renewal. A part that cannot be read now is `null` |
+| `GET <dashboardPath>/api/usage.csv?days=` | The usage file |
+| `GET <dashboardPath>/api/receipts/<invoiceId>` | The PDF receipt |
+| `POST <dashboardPath>/api/renewal/cancel` | Stops the automatic renewal |
+
+`401` unknown key, `404` nothing there, `429` more than 20 unknown keys in 15 minutes, `503` not now.
+None of these uses the balance. No answer holds the key, only its last characters.
+
+Call it from the panel's server, never from a browser. That server names each visitor, so one person
+guessing keys does not lock out the rest: `x-portal-visitor`, `x-portal-ts` (unix seconds) and
+`x-portal-sig`, the hex HMAC-SHA256 of `<ts>.<visitor>` with the `portalSecret` both sides share
+(by default `portalSecretFrom(subscriptionInternalSecret)`).
+
+A site that keeps its keys in SQLite can answer the same with the counters and sums of
+`npm run pack:sites` (see `src/sites/index.ts`).
+
 ## CLI Usage
 
 This package provides a CLI for managing roles and generating API keys.

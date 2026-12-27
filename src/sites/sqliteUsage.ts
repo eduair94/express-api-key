@@ -64,7 +64,7 @@ export class SqliteUsage {
         this.db.exec('RELEASE usage_counters')
       }
     } catch (error) {
-      console.error('[key-panel] a call was not added to the statistics:', (error as Error).message)
+      console.error('[usage] a call was not added to the statistics:', (error as Error).message)
     }
   }
 
