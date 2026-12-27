@@ -17,7 +17,7 @@
     "start:example": "npx tsx src/example.ts",
     "prepublishOnly": "npm run build",
     "test:exemption": "tsx src/middleware/usageExemption.test.ts && tsx src/middleware/usageExemption.test.ts --mongoose8",
-    "test:analytics": "tsx src/dashboard/usageSummary.test.ts && tsx src/middleware/usageAnalytics.test.ts && tsx src/middleware/usageAnalytics.test.ts --mongoose8",
+    "test:analytics": "tsx src/endpointLabels.test.ts && tsx src/dashboard/usageSummary.test.ts && tsx src/middleware/usageAnalytics.test.ts && tsx src/middleware/usageAnalytics.test.ts --mongoose8",
     "test:key-api": "tsx src/middleware/keyApi.test.ts && tsx src/middleware/keyApi.test.ts --mongoose8",
     "test:sites": "tsx src/sites/sites.test.ts",
     "pack:sites": "npm run build && node scripts/pack-sites.mjs"

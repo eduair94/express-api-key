@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
   stored one; `perSecond` is the speed enforced.
 - `portalSecret`: shared with that panel, so the limit of unknown keys (20 per 15 minutes) counts each of
   its visitors instead of the panel.
+- `createEndpointLabeller(openapi, family?)`: the usage labels of an API that has an OpenAPI document.
 - `npm run pack:sites`: the usage counters in SQLite and the same sums and limits, packed without
   dependencies for sites that do not run on Express or MongoDB.
 

@@ -173,6 +173,9 @@ app.use(createApiKeyMiddlewareWithConnection(mongoose, { exposeDashboard: true, 
 process.once('SIGTERM', () => usage.close().finally(() => process.exit(0)));
 ```
 
+With an OpenAPI document, `endpoint: createEndpointLabeller(openapi)` gives each call its documented
+path template as the label.
+
 The dashboard gets a "Usage" section (`?days=7|30|90`) and `<dashboardPath>/usage.csv`: calls and
 charges per day and endpoint, not-found and failed answers, response times, stored or live source,
 verdicts per country, busiest hours, refused calls, and how long the balance lasts at the current pace.
