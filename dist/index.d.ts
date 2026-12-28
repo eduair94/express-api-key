@@ -5,6 +5,7 @@ export * from "./middleware/apiKeyAuth";
 export { createRenewalFunction } from "./middleware/apiKeyAuth";
 export * from "./models/ApiKey";
 export * from "./models/Role";
+export { portalSecretFrom } from './panelRequest';
 export { createEndpointLabeller } from './endpointLabels';
 export type { LabelledRequest } from './endpointLabels';
 export { createUsageAnalytics, OTHER_ENDPOINTS, UsageAnalytics, USAGE_ANALYTICS_RETENTION_DAYS } from './usageAnalytics';

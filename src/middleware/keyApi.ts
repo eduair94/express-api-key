@@ -20,7 +20,7 @@ import { Attempts } from "./attempts";
  *   GET  <base>/receipts/:id
  *   POST <base>/renewal/cancel
  *
- * 401 unknown key, 404 nothing there, 429 too many unknown keys, 503 not now.
+ * 401 unknown key, 404 nothing there, 429 too many unknown keys or asked too often, 503 not now.
  */
 
 const DAY_MS = 86_400_000;
@@ -29,8 +29,14 @@ const REFILL_DAYS = 30;
 const WRONG_KEYS = 20;
 /** Free reads of the balance that one key has each minute. */
 const USAGE_READS = 30;
+/** What the panel of one key may ask each minute. Every opening reads the database and asks the payment service. */
+const PANEL_READS = 60;
 
 type UsageRecords = Omit<SummaryInput, "range" | "now">;
+
+/** How often one key may ask for something. */
+type Allowance = { limit: number; asked: Attempts };
+const perMinute = (limit: number): Allowance => ({ limit, asked: new Attempts(limit, 60_000, Date.now) });
 
 /** The outcome of one call to the subscription service. */
 export type ServiceAnswer = { status: number; body: unknown } | null;
@@ -89,7 +95,8 @@ function factsOf(key: IApiKey, role: IRole | null, now: Date) {
       used,
       perSecond: Math.round(1000 / Math.max(interval, 0.001)) / 1000,
       soldPerSecond: sold > 0 ? sold : null,
-      issuedAt: iso(key.createdAt),
+      // Mongoose fills in "now" for a key stored without a date.
+      issuedAt: key.$isDefault("createdAt") ? null : iso(key.createdAt),
       endsAt: iso(endsAt),
       lastUsedAt: iso(key.lastUsedAt),
       // Not a field this package declares or enforces; read as stored.
@@ -151,6 +158,15 @@ const RENEWAL_STATES: Record<string, "on" | "paused" | "stopped" | undefined> = 
   expired: "stopped",
 };
 
+/** Whether the service said something about the renewal, also that there is none. */
+const renewalRead = (answer: ServiceAnswer): boolean =>
+  !!answer &&
+  // A key the service never sold has no renewal.
+  (answer.status === 401 ||
+    answer.status === 403 ||
+    (answer.body as { code?: unknown } | null)?.code === "NO_SUBSCRIPTION" ||
+    parseSubscriptionStatus(answer.body) !== null);
+
 function renewalOf(answer: ServiceAnswer) {
   const parsed = answer && parseSubscriptionStatus(answer.body);
   if (!parsed || parsed.kind !== "subscription") return null;
@@ -192,14 +208,19 @@ export function mountKeyApi(router: Router, options: KeyApiOptions): void {
       return null;
     });
   const wrongKeys = new Attempts(WRONG_KEYS, 15 * 60_000, Date.now);
+  const panelReads = perMinute(PANEL_READS);
 
   /**
    * Answers for the key of the request, or refuses it. `forPrograms`: callers that
    * no panel names share their address with everybody behind the same proxy, and
-   * must always hear that their key is wrong.
+   * must always hear that their key is wrong. A key that was stopped (a refund, a
+   * replacement) is no key any more for them.
    */
   const withKey =
-    (answer: (key: IApiKey, req: Request, res: Response) => Promise<unknown>, { forPrograms = false } = {}) =>
+    (
+      answer: (key: IApiKey, req: Request, res: Response) => Promise<unknown>,
+      { forPrograms = false, allowance = panelReads } = {},
+    ) =>
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         res.setHeader("Cache-Control", "no-store");
@@ -209,11 +230,17 @@ export function mountKeyApi(router: Router, options: KeyApiOptions): void {
         const named = signedVisitor((name) => req.header(name), portalSecret);
         const visitor = named ? `portal ${named}` : `address ${req.ip}`;
         if (named && wrongKeys.spent(visitor)) return tooMany();
-        const typed = req.header("x-api-key") || req.header(headerName) || "";
+        const [first, second] = forPrograms ? [headerName, "x-api-key"] : ["x-api-key", headerName];
+        const typed = req.header(first) || req.header(second) || "";
         const key = typed && typed.length <= 200 ? await keys.findOne({ key: typed }).select("-usageAccounting") : null;
         if (!key) {
           if ((named || !forPrograms) && wrongKeys.tooMany(visitor)) return tooMany();
           return res.status(401).json({ error: typed ? "Invalid API key" : "API key missing" });
+        }
+        if (forPrograms && key.get("active") === false) return res.status(401).json({ error: "Invalid API key" });
+        if (allowance.asked.tooMany(String(key._id))) {
+          res.setHeader("Retry-After", "60");
+          return res.status(429).json({ error: `This can be asked ${allowance.limit} times a minute. It was not counted.` });
         }
         return await answer(key, req, res);
       } catch (error) {
@@ -225,20 +252,13 @@ export function mountKeyApi(router: Router, options: KeyApiOptions): void {
     factsOf(key, key.role ? await roles.findOne({ name: key.role }) : null, now);
 
   if (usagePath) {
-    const reads = new Attempts(USAGE_READS, 60_000, Date.now);
     router.get(
       usagePath,
       withKey(async (key, req, res) => {
-        // A key that was stopped (a refund, a replacement) is no key any more.
-        if (key.get("active") === false) return res.status(401).json({ error: "Invalid API key" });
-        if (reads.tooMany(String(key._id))) {
-          res.setHeader("Retry-After", "60");
-          return res.status(429).json({ error: `The balance can be read ${USAGE_READS} times a minute. It was not counted.` });
-        }
         const now = new Date();
         const [facts, records] = await Promise.all([readFacts(key, now), usage ? readUsage(key._id, now) : null]);
         return res.json(publicUsage(facts, records, req.query.days, now, panelUrl));
-      }, { forPrograms: true }),
+      }, { forPrograms: true, allowance: perMinute(USAGE_READS) }),
     );
   }
 
@@ -261,6 +281,8 @@ export function mountKeyApi(router: Router, options: KeyApiOptions): void {
         forecast: forecastOf(facts, records, now),
         purchases: purchases ? purchasesOf(paid, !!receipt) : [],
         renewal: renewalOf(subscription),
+        // Null above is "none". This tells it from "not known now", when a renewal may well be on.
+        renewalUnread: !!renewal && !renewalRead(subscription),
         packs: [],
       });
     }),
@@ -293,16 +315,23 @@ export function mountKeyApi(router: Router, options: KeyApiOptions): void {
   }
 
   if (renewal) {
+    // Its own allowance: reading a lot never keeps a holder from ending the payments.
+    const cancels = perMinute(PANEL_READS);
     router.post(
       `${base}/renewal/cancel`,
       withKey(async (key, _req, res) => {
         const answer = await renewal.cancel(key.key);
+        // The service may have stopped it and answered too late.
+        if (!answer) return res.status(503).json({ error: "It is not known whether the renewal was stopped. Read the key again in a minute." });
         if (answer?.status !== 200) return res.status(503).json({ error: "The renewal could not be stopped" });
         return res.json({ ok: true });
-      }),
+      }, { allowance: cancels }),
     );
   }
 
-  // Without this, an address that is not one of these would be charged as a call.
-  router.use(base, (_req: Request, res: Response) => res.status(404).json({ error: "Not found" }));
+  // The panel signs who its visitor is, and hears here that something is not offered. Anybody else goes on to
+  // the routes that the application itself may have under this path.
+  router.use(base, (req: Request, res: Response, next: NextFunction) =>
+    signedVisitor((name) => req.header(name), portalSecret) ? res.status(404).json({ error: "Not found" }) : next(),
+  );
 }

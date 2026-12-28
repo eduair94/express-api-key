@@ -174,7 +174,7 @@ process.once('SIGTERM', () => usage.close().finally(() => process.exit(0)));
 ```
 
 With an OpenAPI document, `endpoint: createEndpointLabeller(openapi)` gives each call its documented
-path template as the label.
+path template as the label. A documented path with a dot in it is counted under "Other endpoints".
 
 The dashboard gets a "Usage" section (`?days=7|30|90`) and `<dashboardPath>/usage.csv`: calls and
 charges per day and endpoint, not-found and failed answers, response times, stored or live source,
@@ -193,12 +193,15 @@ the first recorded day is told since when its usage is recorded, instead of bein
 
 | Request | Answer |
 |---|---|
-| `GET <dashboardPath>/api/key?days=7\|30\|90` | Balance, limits, usage, forecast, payments and renewal. A part that cannot be read now is `null` |
+| `GET <dashboardPath>/api/key?days=7\|30\|90` | Balance, limits, usage, forecast, payments and renewal. A part that cannot be read now is `null`; for the renewal `null` is "none" (or a first payment that is not confirmed yet), and `renewalUnread: true` says that it could not be read |
 | `GET <dashboardPath>/api/usage.csv?days=` | The usage file |
 | `GET <dashboardPath>/api/receipts/<invoiceId>` | The PDF receipt |
 | `POST <dashboardPath>/api/renewal/cancel` | Stops the automatic renewal |
 
-`401` unknown key, `404` nothing there, `429` more than 20 unknown keys in 15 minutes, `503` not now.
+`401` unknown key, `404` nothing there, `429` more than 20 unknown keys in 15 minutes or more than
+60 requests of one key in a minute, `503` not now. Stopping the renewal has its own 60, and
+waits up to 28 seconds for the payment service. Your own routes under `<dashboardPath>/api` keep working, except
+these four, and except for requests that the panel signed: those get a 404.
 None of these uses the balance. No answer holds the key, only its last characters.
 
 Call it from the panel's server, never from a browser. That server names each visitor, so one person

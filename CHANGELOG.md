@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.13.2] - 2026-12-27
+### Fixed
+- `<dashboardPath>/api/*`: one key may ask 60 times a minute (429 with `Retry-After`). Each request reads the
+  database and asks the payment service, and a real key had no limit. Stopping the renewal counts apart.
+- Stopping the renewal waits 28 seconds instead of 10 (PayPal can take 25), and says when the outcome is not known.
+- `renewalUnread`: tells "no renewal" from "the payment service did not answer".
+- An application's own routes under `<dashboardPath>/api` keep working, except `/key`, `/usage.csv`, `/receipts/:id`
+  and `/renewal/cancel`.
+- `issuedAt` is null for a key stored without a date, instead of the time of the request.
+- `usagePath` reads the key from `headerName` first, and a stopped key always gets a 401.
+- `portalSecretFrom` is exported.
+
 ## [1.13.1] - 2026-12-27
 ### Fixed
 - `usagePath`: a program with a wrong key always gets a 401, however many others were wrong from the same address.

@@ -233,15 +233,19 @@ async function fetchReceipt(baseUrl: string, internalSecret: string, apiKey: str
   }
 }
 
+/** Stopping a renewal waits for PayPal, which can take 25 seconds. */
+const CANCEL_PATIENCE_MS = 28_000;
+
 /** One call to the service whose answer is JSON; null when there was none. */
 async function askService(
   baseUrl: string,
   internalSecret: string,
   apiKey: string,
   path: string,
+  timeoutMs: number,
   init: { method?: string; body?: string } = {},
 ): Promise<ServiceAnswer> {
-  const { res, done } = await subscriptionServiceCall(baseUrl, internalSecret, apiKey, path, init.method ? 10000 : 5000, init);
+  const { res, done } = await subscriptionServiceCall(baseUrl, internalSecret, apiKey, path, timeoutMs, init);
   try {
     return res ? { status: res.status, body: await res.json() } : null;
   } catch {
@@ -725,8 +729,8 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
       });
     }
 
-    const ask = (path: string, init?: { method: string; body: string }) => (apiKey: string) =>
-      askService(subscriptionApiBaseUrl, subscriptionInternalSecret, apiKey, path, init);
+    const ask = (path: string, timeoutMs = 5000, init?: { method: string; body: string }) => (apiKey: string) =>
+      askService(subscriptionApiBaseUrl, subscriptionInternalSecret, apiKey, path, timeoutMs, init);
     mountKeyApi(router, {
       base: `${dashboardPath}/api`,
       usagePath: options.usagePath,
@@ -744,7 +748,7 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
       ...(subscriptionsEnabled && subscriptionApiBaseUrl && {
         renewal: {
           status: ask("/api/subscription/status"),
-          cancel: ask("/api/subscription/cancel", { method: "POST", body: "{}" }),
+          cancel: ask("/api/subscription/cancel", CANCEL_PATIENCE_MS, { method: "POST", body: "{}" }),
         },
       }),
     });

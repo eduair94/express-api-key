@@ -66,6 +66,7 @@ async function main() {
       subscriptionsEnabled: true, subscriptionApiBaseUrl, subscriptionInternalSecret: 'internal',
     }))
     app.get('/number/found', (_req, res) => void res.json({}))
+    app.get('/dashboard/api/stats', (_req, res) => void res.json({ host: 'route' }))
     const model = connection.models.ApiKey
     await model.init()
     const endsAt = new Date(Date.now() + 40 * DAY)
@@ -106,6 +107,7 @@ async function main() {
       { id: 'inv-1', at: '2026-12-01T00:00:00.000Z', what: '1,000 requests', usd: 12, method: 'PayPal', receipt: true },
     ])
     assert.deepEqual(view.renewal, { state: 'on', usd: 9, requests: 500, everyDays: 30, nextPaymentAt: '2027-01-10T00:00:00.000Z' })
+    assert.equal(view.renewalUnread, false)
     assert.deepEqual(view.packs, [])
     await request(app).get('/dashboard/api/key').set('x-rapidapi-key', KEY).expect(200)
     assert.equal((await model.findOne({ key: KEY }))!.requestCountMonth, 1, 'looking costs nothing')
@@ -138,7 +140,8 @@ async function main() {
     assert.deepEqual((await own('syn_used_up_0001').expect(200)).body.requests, { total: 1000, used: 1000, left: 0 })
     assert.equal((await own('syn_used_up_0001')).body.status, 'used_up')
     assert.equal((await own('syn_ended_0001').expect(200)).body.status, 'ended')
-    await own('syn_revoked_0001').expect(401)
+    for (let read = 0; read < 32; read++) await own('syn_revoked_0001').expect(401)
+    await own(KEY).set('x-api-key', 'of-something-else').expect(200)
     await own().expect(401)
     for (let read = 0; read < 28; read++) await own('syn_ended_0001')
     assert.equal((await own('syn_ended_0001')).status, 200, 'thirty reads a minute')
@@ -159,7 +162,10 @@ async function main() {
     assert.deepEqual([faster.perSecond, faster.soldPerSecond], [20, 10])
 
     subscription = { success: false, code: 'NO_SUBSCRIPTION', autoRenew: { available: true }, cycleDays: 30 }
-    assert.equal((await get('/key', KEY)).body.renewal, null)
+    const none = (await get('/key', KEY)).body
+    assert.deepEqual([none.renewal, none.renewalUnread], [null, false])
+    subscription = { oops: true }
+    assert.equal((await get('/key', KEY)).body.renewalUnread, true)
     subscription = { success: true, cycleDays: 30, data: { status: 'cancelled', requestsAmount: 500, price: 9, currentPeriodEnd: null } }
     assert.equal((await get('/key', KEY)).body.renewal.state, 'stopped')
 
@@ -180,10 +186,26 @@ async function main() {
     cancelStatus = 400
     await stop(KEY).expect(503)
 
+    // ── How often ────────────────────────────────────────────────────────
+    cancelStatus = 200
+    await make('syn_too_often_01')
+    for (let read = 0; read < 59; read++) await get('/usage.csv', 'syn_too_often_01').expect(200)
+    await get('/key', 'syn_too_often_01').expect(200)
+    const asked = calls.length
+    assert.equal((await get('/key', 'syn_too_often_01').expect(429)).headers['retry-after'], '60')
+    await get('/receipts/inv-1', 'syn_too_often_01').expect(429)
+    assert.equal(calls.length, asked, 'the payment service is not asked either')
+    await stop('syn_too_often_01').expect(200)
+    await get('/key', KEY).expect(200)
+
     // ── Who may not ──────────────────────────────────────────────────────
     await get('/key').expect(401)
     await get('/key?x-api-key[$ne]=x', 'syn_nobody').expect(401)
-    await get('/nothing-here', KEY).expect(404)
+    // The panel hears that something is not offered; the application keeps its own routes under the path.
+    await get('/nothing-here', KEY, signed('203.0.113.9')).expect(404)
+    assert.deepEqual((await request(app).get('/dashboard/api/stats').set('x-rapidapi-key', KEY).expect(200)).body, { host: 'route' })
+    await model.collection.insertOne({ key: 'syn_undated_0001', role: 'pro' })
+    assert.equal((await get('/key', 'syn_undated_0001').expect(200)).body.key.issuedAt, null)
     const from = signed('203.0.113.7')
     for (let i = 0; i < 20; i++) await get('/key', `syn_guess_${i}`, from).expect(401)
     await get('/key', 'syn_guess_20', from).expect(429)
@@ -206,9 +228,9 @@ async function main() {
     server.close()
     server.closeAllConnections()
     const alone = (await get('/key', KEY).expect(200)).body
-    assert.deepEqual([alone.purchases, alone.renewal, alone.key.requests], [null, null, 1000])
+    assert.deepEqual([alone.purchases, alone.renewal, alone.renewalUnread, alone.key.requests], [null, null, true, 1000])
     await get('/receipts/inv-1', KEY).expect(503)
-    await stop(KEY).expect(503)
+    assert.match((await stop(KEY).expect(503)).body.error, /not known/)
     console.log('PASS: keyApi')
   } finally {
     await usage.close()
