@@ -1,0 +1,270 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.mountKeyApi = mountKeyApi;
+const purchaseHistory_1 = require("../dashboard/purchaseHistory");
+const subscriptionPanel_1 = require("../dashboard/subscriptionPanel");
+const usageSummary_1 = require("../dashboard/usageSummary");
+const panelRequest_1 = require("../panelRequest");
+const attempts_1 = require("./attempts");
+/**
+ * What a key's holder can see and do, as JSON, for a panel that lives in
+ * another application (one panel for several APIs). The key comes in
+ * `x-api-key`, whatever header the calls of this API use, or in that one. No
+ * answer repeats it.
+ *
+ *   GET  <usagePath>?days=7|30|90   (for the holder's own programs)
+ *   GET  <base>/key?days=7|30|90
+ *   GET  <base>/usage.csv?days=
+ *   GET  <base>/receipts/:id
+ *   POST <base>/renewal/cancel
+ *
+ * 401 unknown key, 404 nothing there, 429 too many unknown keys or asked too often, 503 not now.
+ */
+const DAY_MS = 86400000;
+const REFILL_DAYS = 30;
+/** Unknown keys one visitor may send in a quarter of an hour. */
+const WRONG_KEYS = 20;
+/** Free reads of the balance that one key has each minute. */
+const USAGE_READS = 30;
+/** What the panel of one key may ask each minute. Every opening reads the database and asks the payment service. */
+const PANEL_READS = 60;
+const perMinute = (limit) => ({ limit, asked: new attempts_1.Attempts(limit, 60000, Date.now) });
+const iso = (date) => (date ? new Date(date).toISOString() : null);
+/** The limits of a key as the middleware applies them to its next call. */
+function factsOf(key, role, now) {
+    var _a, _b, _c, _d, _e;
+    const start = key.requestCountStart ? new Date(key.requestCountStart) : null;
+    const requests = (_b = (_a = key.maxMonthlyUsage) !== null && _a !== void 0 ? _a : role === null || role === void 0 ? void 0 : role.maxMonthlyUsage) !== null && _b !== void 0 ? _b : 10000;
+    const refills = !key.maxMonthlyUsage;
+    const refillsAt = refills && start ? new Date(start.getTime() + REFILL_DAYS * DAY_MS) : null;
+    // A window that is over is emptied by the next call: its count is history.
+    const used = refillsAt && refillsAt <= now ? 0 : (_c = key.requestCountMonth) !== null && _c !== void 0 ? _c : 0;
+    const endsAt = key.expiresAt
+        ? new Date(key.expiresAt)
+        : start && typeof key.daysValid === "number"
+            ? new Date(start.getTime() + key.daysValid * DAY_MS)
+            : null;
+    const interval = (_e = (_d = key.minIntervalSeconds) !== null && _d !== void 0 ? _d : role === null || role === void 0 ? void 0 : role.minIntervalSeconds) !== null && _e !== void 0 ? _e : 2;
+    // Written by the subscription service, like `active`. A renewal is priced by it
+    // and not by the speed enforced, which an owner can raise by hand.
+    const sold = Number(key.get("rateLimitPerSecond"));
+    return {
+        remaining: Math.max(0, requests - used),
+        endsAt,
+        refillsAt: refillsAt && refillsAt > now ? refillsAt : null,
+        view: {
+            shown: (0, panelRequest_1.shownKey)(key.key),
+            plan: key.role,
+            requests,
+            used,
+            perSecond: Math.round(1000 / Math.max(interval, 0.001)) / 1000,
+            soldPerSecond: sold > 0 ? sold : null,
+            // Mongoose fills in "now" for a key stored without a date.
+            issuedAt: key.$isDefault("createdAt") ? null : iso(key.createdAt),
+            endsAt: iso(endsAt),
+            lastUsedAt: iso(key.lastUsedAt),
+            // Not a field this package declares or enforces; read as stored.
+            revoked: key.get("active") === false,
+            refills,
+        },
+    };
+}
+/** How the balance of a key goes on at its present pace. */
+const forecastOf = (facts, records, now) => { var _a; return records && (0, usageSummary_1.forecastUsage)({ ...records, now, remaining: facts.remaining, endsAt: (_a = facts.refillsAt) !== null && _a !== void 0 ? _a : facts.endsAt }); };
+/** Balance and use in the flat form that every API of the family answers, with stable names. */
+function publicUsage(facts, records, days, now, panelUrl) {
+    const { plan, requests, used, perSecond, lastUsedAt } = facts.view;
+    const range = (0, usageSummary_1.parseUsageRange)(days);
+    const summary = records && (0, usageSummary_1.summarizeUsage)({ ...records, range, now });
+    const forecast = forecastOf(facts, records, now);
+    return {
+        plan,
+        status: facts.endsAt && facts.endsAt <= now ? "ended" : facts.remaining > 0 ? "active" : "used_up",
+        requests: { total: requests, used, left: facts.remaining },
+        per_second: perSecond,
+        ends_at: iso(facts.endsAt),
+        refills_at: iso(facts.refillsAt),
+        last_used_on: lastUsedAt && lastUsedAt.slice(0, 10),
+        forecast: forecast && { per_day: forecast.perDay, runs_out_on: forecast.runsOutOn },
+        usage: summary && {
+            days: range,
+            requests: summary.calls,
+            charged: summary.charged,
+            // Zeros before these days are unknown, not nothing.
+            recorded_since: summary.recordedSince,
+            charged_only_before: summary.chargedOnlyBefore,
+            by_day: summary.days.map(({ day, calls, charged }) => ({ day, requests: calls, charged })),
+            by_endpoint: summary.endpoints.map((row) => ({
+                endpoint: row.endpoint,
+                requests: row.calls,
+                charged: row.charged,
+                // Unknown where only the charges were recorded.
+                nothing_found: row.detailed ? row.notFound : null,
+                invalid: row.detailed ? row.badRequests : null,
+                failed: row.detailed ? row.failed : null,
+                average_ms: row.avgMs,
+            })),
+            refused: { too_fast: summary.refused.rate, used_up: summary.refused.quota, ended: summary.refused.expired },
+        },
+        panel: panelUrl !== null && panelUrl !== void 0 ? panelUrl : null,
+    };
+}
+const RENEWAL_STATES = {
+    active: "on",
+    suspended: "paused",
+    cancelled: "stopped",
+    expired: "stopped",
+};
+/** Whether the service said something about the renewal, also that there is none. */
+const renewalRead = (answer) => { var _a; return !!answer &&
+    // A key the service never sold has no renewal.
+    (answer.status === 401 ||
+        answer.status === 403 ||
+        ((_a = answer.body) === null || _a === void 0 ? void 0 : _a.code) === "NO_SUBSCRIPTION" ||
+        (0, subscriptionPanel_1.parseSubscriptionStatus)(answer.body) !== null); };
+function renewalOf(answer) {
+    const parsed = answer && (0, subscriptionPanel_1.parseSubscriptionStatus)(answer.body);
+    if (!parsed || parsed.kind !== "subscription")
+        return null;
+    const { status, price, requestsAmount, currentPeriodEnd } = parsed.data;
+    const state = RENEWAL_STATES[status];
+    if (!state)
+        return null; // the first payment is not confirmed yet
+    const cycle = Number(answer.body.cycleDays);
+    return {
+        state,
+        usd: price,
+        requests: requestsAmount,
+        everyDays: cycle > 0 ? cycle : 30,
+        nextPaymentAt: state === "on" ? currentPeriodEnd : null,
+    };
+}
+function purchasesOf(answer, receipts) {
+    // A key the service never sold has no payments; any other refusal is "unknown now".
+    if ((answer === null || answer === void 0 ? void 0 : answer.status) === 401 || (answer === null || answer === void 0 ? void 0 : answer.status) === 403)
+        return [];
+    const rows = answer && (0, purchaseHistory_1.parsePurchaseHistory)(answer.body);
+    return rows
+        ? rows.map((row) => ({
+            id: row.invoiceId,
+            at: row.purchasedAt,
+            what: row.description,
+            usd: row.amount,
+            method: row.paymentMethod,
+            receipt: receipts && purchaseHistory_1.RECEIPT_ID.test(row.invoiceId),
+        }))
+        : null;
+}
+function mountKeyApi(router, options) {
+    const { base, usagePath, panelUrl, headerName, keys, roles, portalSecret, usage, purchases, receipt, renewal } = options;
+    /** Null when they cannot be read now: the holder is told so, and sees the rest. */
+    const readUsage = (keyId, now) => usage(keyId, now).catch((error) => {
+        console.error("[express-api-key] the usage of a key could not be read:", error.message);
+        return null;
+    });
+    const wrongKeys = new attempts_1.Attempts(WRONG_KEYS, 15 * 60000, Date.now);
+    const panelReads = perMinute(PANEL_READS);
+    /**
+     * Answers for the key of the request, or refuses it. `forPrograms`: callers that
+     * no panel names share their address with everybody behind the same proxy, and
+     * must always hear that their key is wrong. A key that was stopped (a refund, a
+     * replacement) is no key any more for them.
+     */
+    const withKey = (answer, { forPrograms = false, allowance = panelReads } = {}) => async (req, res, next) => {
+        try {
+            res.setHeader("Cache-Control", "no-store");
+            const tooMany = () => res.status(429).json({ error: "Too many unknown keys" });
+            // The visitor the panel names is one person, who waits after too many. An
+            // address can be everybody (a proxy in front): there, a real key still passes.
+            const named = (0, panelRequest_1.signedVisitor)((name) => req.header(name), portalSecret);
+            const visitor = named ? `portal ${named}` : `address ${req.ip}`;
+            if (named && wrongKeys.spent(visitor))
+                return tooMany();
+            const [first, second] = forPrograms ? [headerName, "x-api-key"] : ["x-api-key", headerName];
+            const typed = req.header(first) || req.header(second) || "";
+            const key = typed && typed.length <= 200 ? await keys.findOne({ key: typed }).select("-usageAccounting") : null;
+            if (!key) {
+                if ((named || !forPrograms) && wrongKeys.tooMany(visitor))
+                    return tooMany();
+                return res.status(401).json({ error: typed ? "Invalid API key" : "API key missing" });
+            }
+            if (forPrograms && key.get("active") === false)
+                return res.status(401).json({ error: "Invalid API key" });
+            if (allowance.asked.tooMany(String(key._id))) {
+                res.setHeader("Retry-After", "60");
+                return res.status(429).json({ error: `This can be asked ${allowance.limit} times a minute. It was not counted.` });
+            }
+            return await answer(key, req, res);
+        }
+        catch (error) {
+            return next(error);
+        }
+    };
+    const readFacts = async (key, now) => factsOf(key, key.role ? await roles.findOne({ name: key.role }) : null, now);
+    if (usagePath) {
+        router.get(usagePath, withKey(async (key, req, res) => {
+            const now = new Date();
+            const [facts, records] = await Promise.all([readFacts(key, now), usage ? readUsage(key._id, now) : null]);
+            return res.json(publicUsage(facts, records, req.query.days, now, panelUrl));
+        }, { forPrograms: true, allowance: perMinute(USAGE_READS) }));
+    }
+    router.get(`${base}/key`, withKey(async (key, req, res) => {
+        const now = new Date();
+        const facts = await readFacts(key, now);
+        // One part that cannot be read now is null; the rest is still true.
+        const [records, paid, subscription] = await Promise.all([
+            usage ? readUsage(key._id, now) : null,
+            purchases ? purchases(key.key) : null,
+            renewal ? renewal.status(key.key) : null,
+        ]);
+        return res.json({
+            version: 1,
+            key: facts.view,
+            refillsAt: iso(facts.refillsAt),
+            usage: records && (0, usageSummary_1.summarizeUsage)({ ...records, range: (0, usageSummary_1.parseUsageRange)(req.query.days), now }),
+            forecast: forecastOf(facts, records, now),
+            purchases: purchases ? purchasesOf(paid, !!receipt) : [],
+            renewal: renewalOf(subscription),
+            // Null above is "none". This tells it from "not known now", when a renewal may well be on.
+            renewalUnread: !!renewal && !renewalRead(subscription),
+            packs: [],
+        });
+    }));
+    if (usage) {
+        router.get(`${base}/usage.csv`, withKey(async (key, req, res) => {
+            const now = new Date();
+            const records = await readUsage(key._id, now);
+            if (!records)
+                return res.status(503).json({ error: "Usage could not be read" });
+            return res.type("text/csv").send((0, usageSummary_1.usageCsv)({ ...records, range: (0, usageSummary_1.parseUsageRange)(req.query.days), now }));
+        }));
+    }
+    if (receipt) {
+        router.get(`${base}/receipts/:invoiceId`, withKey(async (key, req, res) => {
+            const found = await receipt(key.key, String(req.params.invoiceId));
+            if (found === "unavailable")
+                return res.status(503).json({ error: "The receipt could not be prepared" });
+            if (found === "missing" || found === "unsold")
+                return res.status(404).json({ error: "No such receipt" });
+            res.setHeader("Content-Disposition", found.disposition);
+            res.setHeader("X-Content-Type-Options", "nosniff");
+            return res.type("application/pdf").send(found.pdf);
+        }));
+    }
+    if (renewal) {
+        // Its own allowance: reading a lot never keeps a holder from ending the payments.
+        const cancels = perMinute(PANEL_READS);
+        router.post(`${base}/renewal/cancel`, withKey(async (key, _req, res) => {
+            const answer = await renewal.cancel(key.key);
+            // The service may have stopped it and answered too late.
+            if (!answer)
+                return res.status(503).json({ error: "It is not known whether the renewal was stopped. Read the key again in a minute." });
+            if ((answer === null || answer === void 0 ? void 0 : answer.status) !== 200)
+                return res.status(503).json({ error: "The renewal could not be stopped" });
+            return res.json({ ok: true });
+        }, { allowance: cancels }));
+    }
+    // The panel signs who its visitor is, and hears here that something is not offered. Anybody else goes on to
+    // the routes that the application itself may have under this path.
+    router.use(base, (req, res, next) => (0, panelRequest_1.signedVisitor)((name) => req.header(name), portalSecret) ? res.status(404).json({ error: "Not found" }) : next());
+}

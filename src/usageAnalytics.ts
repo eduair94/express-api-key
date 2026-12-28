@@ -199,6 +199,7 @@ export class UsageAnalytics {
   private readonly collectionName: string
   private buffer = new Map<string, BufferedDay>()
   private indexReady = false
+  private firstDay: string | null = null
   private lastWarningAt = -Infinity
   private readonly timer: ReturnType<typeof setInterval>
 
@@ -322,6 +323,23 @@ export class UsageAnalytics {
         console.warn('[express-api-key] usage analytics write failed; counters dropped')
       }
     }
+  }
+
+  /**
+   * The first day on file, of any key: before it nobody's calls were recorded.
+   * Today when there is none. The lowest `expireAt` is the oldest day, and it
+   * is the indexed one.
+   */
+  async recordingSince(now = new Date()): Promise<string> {
+    if (!this.firstDay) {
+      const [oldest] = await this.collection()
+        .find({}, { projection: { _id: 0, day: 1 }, maxTimeMS: 5_000 })
+        .sort({ expireAt: 1 })
+        .limit(1)
+        .toArray()
+      this.firstDay = (oldest?.day as string | undefined) ?? null
+    }
+    return this.firstDay ?? utcDay(now)
   }
 
   /** A key's recorded days, oldest first. Read by _id: no scan, no index. */

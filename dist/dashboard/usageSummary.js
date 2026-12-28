@@ -60,9 +60,10 @@ function percentile(histogram, share) {
     }
     return null;
 }
-function summarizeUsage({ accounting, days, range, now, options }) {
+function summarizeUsage(input) {
     var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k;
     var _l, _m, _o, _p, _q, _r, _s, _t, _u, _v, _w;
+    const { accounting, days, range, now, recordingSince, keyCreatedAt, options } = input;
     const todayEpoch = Math.floor(now.getTime() / DAY_MS);
     const dayAt = (ago) => (0, usageAnalytics_1.utcDay)((todayEpoch - ago) * DAY_MS);
     const accounted = accountingByDay(accounting);
@@ -92,6 +93,7 @@ function summarizeUsage({ accounting, days, range, now, options }) {
         range,
         today: dayAt(0),
         chargedOnlyBefore: null,
+        recordedSince: null,
         days: points,
         calls: points.reduce((sum, p) => sum + p.calls, 0),
         charged: points.reduce((sum, p) => sum + p.charged, 0),
@@ -193,6 +195,10 @@ function summarizeUsage({ accounting, days, range, now, options }) {
     const firstCharge = accounting === null || accounting === void 0 ? void 0 : accounting.firstRecordedDay;
     if (firstCharge && firstCharge < (callsSince !== null && callsSince !== void 0 ? callsSince : summary.today) && points[0].day < (callsSince !== null && callsSince !== void 0 ? callsSince : summary.today)) {
         summary.chargedOnlyBefore = callsSince !== null && callsSince !== void 0 ? callsSince : summary.today;
+    }
+    const existedBefore = (day) => !keyCreatedAt || (0, usageAnalytics_1.utcDay)(keyCreatedAt) < day;
+    if (!firstCharge && recordingSince && points[0].day < recordingSince && existedBefore(recordingSince)) {
+        summary.recordedSince = recordingSince;
     }
     return summary;
 }

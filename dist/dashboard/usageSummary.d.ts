@@ -67,6 +67,11 @@ export interface UsageSummary {
      * every call of the period was counted.
      */
     chargedOnlyBefore: string | null;
+    /**
+     * The key had days in this period before this one, and nothing of them was
+     * recorded: their zeros mean "unknown". Null when the period has no such days.
+     */
+    recordedSince: string | null;
     days: UsageDayPoint[];
     calls: number;
     charged: number;
@@ -105,9 +110,12 @@ export interface SummaryInput {
     days: readonly UsageDay[];
     range: UsageRange;
     now: Date;
+    /** The day the application began recording, and when the key was made. */
+    recordingSince?: string | null;
+    keyCreatedAt?: Date | null;
     options?: Pick<UsageAnalyticsOptions, 'accountingCategory' | 'accountingLabel'>;
 }
-export declare function summarizeUsage({ accounting, days, range, now, options }: SummaryInput): UsageSummary;
+export declare function summarizeUsage(input: SummaryInput): UsageSummary;
 export interface ForecastInput {
     accounting?: Partial<UsageAccountingRecord> | null;
     days: readonly UsageDay[];

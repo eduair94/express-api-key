@@ -173,6 +173,9 @@ app.use(createApiKeyMiddlewareWithConnection(mongoose, { exposeDashboard: true, 
 process.once('SIGTERM', () => usage.close().finally(() => process.exit(0)));
 ```
 
+With an OpenAPI document, `endpoint: createEndpointLabeller(openapi)` gives each call its documented
+path template as the label. A documented path with a dot in it is counted under "Other endpoints".
+
 The dashboard gets a "Usage" section (`?days=7|30|90`) and `<dashboardPath>/usage.csv`: calls and
 charges per day and endpoint, not-found and failed answers, response times, stored or live source,
 verdicts per country, busiest hours, refused calls, and how long the balance lasts at the current pace.
@@ -181,7 +184,69 @@ Counters are added up in memory and written every 5 s, one document per key and 
 `apikey_usage_daily` (kept 190 days). It is reporting, not billing: a crash can lose the last seconds,
 and a failed write is dropped, never retried. No path, parameter or key is stored. With
 `usageAccounting` also on, `accountingCategory` / `accountingLabel` map its categories to endpoint
-labels, so charges recorded before analytics was enabled are shown as well.
+labels, so charges recorded before analytics was enabled are shown as well. Without it, a key older than
+the first recorded day is told since when its usage is recorded, instead of being shown zeros.
+
+### 6. The key as JSON, for a panel in another application (optional)
+
+`exposeDashboard` also answers, for the key in `x-api-key` (or in the header the calls use):
+
+| Request | Answer |
+|---|---|
+| `GET <dashboardPath>/api/key?days=7\|30\|90` | Balance, limits, usage, forecast, payments and renewal. A part that cannot be read now is `null`; for the renewal `null` is "none" (or a first payment that is not confirmed yet), and `renewalUnread: true` says that it could not be read |
+| `GET <dashboardPath>/api/usage.csv?days=` | The usage file |
+| `GET <dashboardPath>/api/receipts/<invoiceId>` | The PDF receipt |
+| `POST <dashboardPath>/api/renewal/cancel` | Stops the automatic renewal |
+
+`401` unknown key, `404` nothing there, `429` more than 20 unknown keys in 15 minutes or more than
+60 requests of one key in a minute, `503` not now. Stopping the renewal has its own 60, and
+waits up to 28 seconds for the payment service. Your own routes under `<dashboardPath>/api` keep working, except
+these four, and except for requests that the panel signed: those get a 404.
+None of these uses the balance. No answer holds the key, only its last characters.
+
+Call it from the panel's server, never from a browser. That server names each visitor, so one person
+guessing keys does not lock out the rest (an unsigned address is only refused its unknown keys): `x-portal-visitor`, `x-portal-ts` (unix seconds) and
+`x-portal-sig`, the hex HMAC-SHA256 of `<ts>.<visitor>` with the `portalSecret` both sides share
+(by default `portalSecretFrom(subscriptionInternalSecret)`).
+
+### Balance and use for the holder's own programs
+
+`usagePath: "/usage"` adds `GET /usage?days=7|30|90` (30 by default), with the key in the usual header. It costs
+nothing, is not counted as a call, and also answers for a key that ended or is used up. One key can read it 30
+times a minute; a key that was stopped or does not exist gets a 401:
+
+```json
+{
+  "plan": "pro",
+  "status": "active",
+  "requests": { "total": 1000, "used": 1, "left": 999 },
+  "per_second": 2,
+  "ends_at": "2027-02-05T00:00:00.000Z",
+  "refills_at": null,
+  "last_used_on": "2026-12-27",
+  "forecast": { "per_day": 40, "runs_out_on": "2027-01-21" },
+  "usage": {
+    "days": 30,
+    "requests": 1,
+    "charged": 1,
+    "recorded_since": null,
+    "charged_only_before": null,
+    "by_day": [{ "day": "2026-12-27", "requests": 1, "charged": 1 }],
+    "by_endpoint": [
+      { "endpoint": "GET /item/{id}", "requests": 1, "charged": 1, "nothing_found": 0, "invalid": 0, "failed": 0, "average_ms": 120 }
+    ],
+    "refused": { "too_fast": 0, "used_up": 0, "ended": 0 }
+  },
+  "panel": "https://key.example.com"
+}
+```
+
+`status` is `active`, `used_up` or `ended`. `usage` is null when it cannot be read now or is not recorded, and
+`forecast` before a full day of use. A key can be older than its records: before `recorded_since` nothing was
+recorded, and before `charged_only_before` only the charged requests, so the zeros of those days are unknown.
+
+A site that keeps its keys in SQLite can answer the same with the counters and sums of
+`npm run pack:sites` (see `src/sites/index.ts`).
 
 ## CLI Usage
 

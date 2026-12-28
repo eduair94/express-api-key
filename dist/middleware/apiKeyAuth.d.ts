@@ -21,6 +21,20 @@ export interface ApiKeyMiddlewareOptions {
     usageAnalytics?: UsageAnalytics;
     exposeDashboard?: boolean;
     dashboardPath?: string;
+    /**
+     * Shared with an application that shows these keys in a panel of its own,
+     * over `<dashboardPath>/api/*` (see keyApi.ts). With it, the limit of
+     * unknown keys counts each visitor of that panel instead of the panel.
+     * Default: made from `subscriptionInternalSecret` (portalSecretFrom).
+     */
+    portalSecret?: string;
+    /**
+     * Path where the holder of a key reads its balance and use as JSON, free of
+     * charge and also with a key that ended (e.g. "/usage"). Needs `exposeDashboard`.
+     */
+    usagePath?: string;
+    /** The page where a person sees the key, named in that answer. */
+    panelUrl?: string;
     docsUrl?: string;
     sessionSecret?: string;
     sessionExpiry?: number;

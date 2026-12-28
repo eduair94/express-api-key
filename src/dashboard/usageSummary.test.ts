@@ -179,6 +179,26 @@ const today: UsageDay = {
   assert.ok(!empty.includes('usage.csv'))
 }
 
+// ── A key that was in use before anything was recorded ──
+{
+  const input = { days: [today], range: 30 as const, now: NOW, recordingSince: '2026-12-20', keyCreatedAt: new Date('2026-11-01') }
+  const since = (over: object) => summarizeUsage({ ...input, ...over }).recordedSince
+  assert.strictEqual(since({}), '2026-12-20')
+  assert.strictEqual(since({ keyCreatedAt: null }), '2026-12-20', 'a key of unknown age may be older')
+  assert.strictEqual(since({ keyCreatedAt: new Date('2026-12-21') }), null, 'all of its life was recorded')
+  assert.strictEqual(since({ recordingSince: '2026-11-22' }), null, 'all of the period was recorded')
+  assert.strictEqual(since({ recordingSince: undefined }), null)
+  assert.strictEqual(since({ accounting: accounting({ '2026-12-01': { number: 5 } }) }), null, 'the charges are known')
+  const page = (days: UsageDay[], minIntervalSeconds = 0.05) =>
+    renderUsageSection({ summary: summarizeUsage({ ...input, days }), forecast: null, dashboardPath: '/d', renewLink: null, minIntervalSeconds })
+  assert.ok(page([today]).includes('Usage is recorded since'))
+  assert.ok(page([]).includes('when usage began to be recorded'))
+  assert.ok(!page([]).includes('No calls in the last'))
+  assert.ok(page([today]).includes('over your limit of 20 requests per second'))
+  assert.ok(page([today], 1).includes('over your limit of 1 request per second'))
+  assert.ok(page([today], 2).includes('over your limit of 1 request every 2 seconds'))
+}
+
 // ── Notes: money first, a weak country only on a real sample ──
 {
   const summary = summarizeUsage({

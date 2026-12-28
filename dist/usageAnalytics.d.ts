@@ -115,6 +115,7 @@ export declare class UsageAnalytics {
     private readonly collectionName;
     private buffer;
     private indexReady;
+    private firstDay;
     private lastWarningAt;
     private readonly timer;
     constructor(mongoose: Mongoose, options: UsageAnalyticsOptions);
@@ -133,6 +134,12 @@ export declare class UsageAnalytics {
     private collection;
     /** Write the buffered counters. Never throws. */
     flush(): Promise<void>;
+    /**
+     * The first day on file, of any key: before it nobody's calls were recorded.
+     * Today when there is none. The lowest `expireAt` is the oldest day, and it
+     * is the indexed one.
+     */
+    recordingSince(now?: Date): Promise<string>;
     /** A key's recorded days, oldest first. Read by _id: no scan, no index. */
     read(keyId: unknown, now?: Date): Promise<UsageDay[]>;
 }

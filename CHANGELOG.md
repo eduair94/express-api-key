@@ -2,6 +2,48 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.13.2] - 2026-12-27
+### Fixed
+- `<dashboardPath>/api/*`: one key may ask 60 times a minute (429 with `Retry-After`). Each request reads the
+  database and asks the payment service, and a real key had no limit. Stopping the renewal counts apart.
+- Stopping the renewal waits 28 seconds instead of 10 (PayPal can take 25), and says when the outcome is not known.
+- `renewalUnread`: tells "no renewal" from "the payment service did not answer".
+- An application's own routes under `<dashboardPath>/api` keep working, except `/key`, `/usage.csv`, `/receipts/:id`
+  and `/renewal/cancel`.
+- `issuedAt` is null for a key stored without a date, instead of the time of the request.
+- `usagePath` reads the key from `headerName` first, and a stopped key always gets a 401.
+- `portalSecretFrom` is exported.
+
+## [1.13.1] - 2026-12-27
+### Fixed
+- `usagePath`: a program with a wrong key always gets a 401, however many others were wrong from the same address.
+- `usagePath`: `recorded_since` and `charged_only_before` say when a key is older than its usage records.
+
+## [1.13.0] - 2026-12-27
+### Added
+- `usagePath` (e.g. `/usage`): the balance of a key and its use per day and endpoint, for the holder's own
+  programs. It costs nothing and also answers for a key that ended or is used up. `panelUrl` names the page
+  for people in it. One key can read it 30 times a minute.
+
+## [1.12.0] - 2026-12-27
+### Added
+- `<dashboardPath>/api/*`: what the dashboard shows, as JSON, for a panel that lives in another
+  application: the key's balance and limits, usage and forecast, payments, receipts, the usage file and
+  stopping the renewal. The key travels in `x-api-key` and no answer repeats it. Mounted with
+  `exposeDashboard`. `soldPerSecond` is the speed a renewal is priced at, when the subscription service
+  stored one; `perSecond` is the speed enforced.
+- `portalSecret`: shared with that panel, so the limit of unknown keys (20 per 15 minutes) counts each of
+  its visitors instead of the panel.
+- `usage.recordedSince`, on the dashboard and in the JSON: the first recorded day, for a key that was in
+  use before the application recorded anything. Those days used to read as zero calls.
+- `createEndpointLabeller(openapi, family?)`: the usage labels of an API that has an OpenAPI document.
+- `npm run pack:sites`: the usage counters in SQLite and the same sums and limits, packed without
+  dependencies for sites that do not run on Express or MongoDB.
+
+### Changed
+- The note about calls refused for speed names the limit ("20 requests per second") instead of the time
+  between two calls, which is not the rule where an application allows bursts.
+
 ## [1.11.1] - 2026-12-22
 ### Fixed
 - A call may use its slot up to 500 ms early (was 250 ms), or half an interval if that is more. Over a

@@ -17,7 +17,9 @@ const usageSummary_1 = require("../dashboard/usageSummary");
 const ApiKey_1 = require("../models/ApiKey");
 const Role_1 = require("../models/Role");
 const usageAccounting_1 = require("../usageAccounting");
+const keyApi_1 = require("./keyApi");
 const pacing_1 = require("./pacing");
+const panelRequest_1 = require("../panelRequest");
 function getOrCreateModel(mongoose, name, schema) {
     return mongoose.models[name] || mongoose.model(name, schema);
 }
@@ -109,13 +111,15 @@ function sendDashboardCss(res) {
 /** Both usage records of one key (see dashboard/usageSummary). */
 async function readUsage(model, analytics, keyId, now) {
     var _a;
-    const [days, stored] = await Promise.all([
+    const [days, recordingSince, stored] = await Promise.all([
         analytics.read(keyId, now),
+        analytics.recordingSince(now),
         // Deliberate: this field is hidden from ordinary reads of the key.
-        model.collection.findOne({ _id: keyId }, { projection: { usageAccounting: 1 } }),
+        model.collection.findOne({ _id: keyId }, { projection: { usageAccounting: 1, createdAt: 1 } }),
     ]);
     const accounting = ((_a = stored === null || stored === void 0 ? void 0 : stored.usageAccounting) !== null && _a !== void 0 ? _a : null);
-    return { days, accounting, options: analytics.options };
+    const keyCreatedAt = (stored === null || stored === void 0 ? void 0 : stored.createdAt) instanceof Date ? stored.createdAt : null;
+    return { days, accounting, recordingSince, keyCreatedAt, options: analytics.options };
 }
 /** The "Usage" section, or "" when the records cannot be read. */
 async function fetchUsageSection(model, analytics, keyId, page) {
@@ -138,6 +142,48 @@ async function fetchUsageSection(model, analytics, keyId, page) {
 }
 /** A filename the receipt download may carry; anything else is replaced. */
 const RECEIPT_DISPOSITION = /^attachment; filename="[A-Za-z0-9._-]{1,100}\.pdf"$/;
+/** One purchase's PDF, for the key that paid it. */
+async function fetchReceipt(baseUrl, internalSecret, apiKey, invoiceId) {
+    if (!purchaseHistory_1.RECEIPT_ID.test(invoiceId))
+        return "missing";
+    const { res, done } = await subscriptionServiceCall(baseUrl, internalSecret, apiKey, `/api/purchases/${encodeURIComponent(invoiceId)}/receipt`, 15000);
+    try {
+        if ((res === null || res === void 0 ? void 0 : res.status) === 404)
+            return "missing";
+        // The service does not know this key at all: an internal or legacy key it never sold.
+        if ((res === null || res === void 0 ? void 0 : res.status) === 401 || (res === null || res === void 0 ? void 0 : res.status) === 403)
+            return "unsold";
+        const type = (res === null || res === void 0 ? void 0 : res.headers.get("content-type")) || "";
+        if (!(res === null || res === void 0 ? void 0 : res.ok) || !type.startsWith("application/pdf"))
+            return "unavailable";
+        const disposition = res.headers.get("content-disposition") || "";
+        return {
+            pdf: Buffer.from(await res.arrayBuffer()),
+            disposition: RECEIPT_DISPOSITION.test(disposition) ? disposition : 'attachment; filename="receipt.pdf"',
+        };
+    }
+    catch (_a) {
+        return "unavailable";
+    }
+    finally {
+        done();
+    }
+}
+/** Stopping a renewal waits for PayPal, which can take 25 seconds. */
+const CANCEL_PATIENCE_MS = 28000;
+/** One call to the service whose answer is JSON; null when there was none. */
+async function askService(baseUrl, internalSecret, apiKey, path, timeoutMs, init = {}) {
+    const { res, done } = await subscriptionServiceCall(baseUrl, internalSecret, apiKey, path, timeoutMs, init);
+    try {
+        return res ? { status: res.status, body: await res.json() } : null;
+    }
+    catch (_a) {
+        return null;
+    }
+    finally {
+        done();
+    }
+}
 /**
  * In-memory pacing map: apiKey → its next free slot (epoch ms, see pacing.ts).
  *
@@ -472,42 +518,48 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
                 if (!apiKey)
                     return res.redirect(`${dashboardPath}/login`);
                 res.setHeader("Cache-Control", "no-store");
-                const invoiceId = String(req.params.invoiceId || "");
                 const failure = (status, heading, message) => res
                     .status(status)
                     .type("html")
                     .send((0, dashboard_1.renderErrorPage)({ title: heading, icon: "🧾", heading, message }));
-                const notFound = () => failure(404, "Receipt not found", "This key has no payment with that receipt number.");
-                if (!purchaseHistory_1.RECEIPT_ID.test(invoiceId))
-                    return notFound();
-                const { res: upstream, done } = await subscriptionServiceCall(subscriptionApiBaseUrl, subscriptionInternalSecret, apiKey, `/api/purchases/${encodeURIComponent(invoiceId)}/receipt`, 15000);
-                try {
-                    if (upstream && upstream.status === 404)
-                        return notFound();
-                    // The service does not know this key at all (an internal or legacy
-                    // key it never sold): retrying cannot help, so say so.
-                    if (upstream && (upstream.status === 401 || upstream.status === 403)) {
-                        return failure(404, "No receipts for this key", "Receipts are available for keys bought through checkout.");
-                    }
-                    const type = (upstream === null || upstream === void 0 ? void 0 : upstream.headers.get("content-type")) || "";
-                    if (!upstream || !upstream.ok || !type.startsWith("application/pdf")) {
-                        return failure(502, "Receipt unavailable", "The receipt could not be prepared right now. Please try again in a minute.");
-                    }
-                    const pdf = Buffer.from(await upstream.arrayBuffer());
-                    const disposition = upstream.headers.get("content-disposition") || "";
-                    res.setHeader("Content-Type", "application/pdf");
-                    res.setHeader("Content-Disposition", RECEIPT_DISPOSITION.test(disposition) ? disposition : 'attachment; filename="receipt.pdf"');
-                    res.setHeader("X-Content-Type-Options", "nosniff");
-                    return res.send(pdf);
+                const receipt = await fetchReceipt(subscriptionApiBaseUrl, subscriptionInternalSecret, apiKey, String(req.params.invoiceId || ""));
+                if (receipt === "missing") {
+                    return failure(404, "Receipt not found", "This key has no payment with that receipt number.");
                 }
-                catch (_a) {
+                // Retrying cannot help, so say so.
+                if (receipt === "unsold") {
+                    return failure(404, "No receipts for this key", "Receipts are available for keys bought through checkout.");
+                }
+                if (receipt === "unavailable") {
                     return failure(502, "Receipt unavailable", "The receipt could not be prepared right now. Please try again in a minute.");
                 }
-                finally {
-                    done();
-                }
+                res.setHeader("Content-Type", "application/pdf");
+                res.setHeader("Content-Disposition", receipt.disposition);
+                res.setHeader("X-Content-Type-Options", "nosniff");
+                return res.send(receipt.pdf);
             });
         }
+        const ask = (path, timeoutMs = 5000, init) => (apiKey) => askService(subscriptionApiBaseUrl, subscriptionInternalSecret, apiKey, path, timeoutMs, init);
+        (0, keyApi_1.mountKeyApi)(router, {
+            base: `${dashboardPath}/api`,
+            usagePath: options.usagePath,
+            panelUrl: options.panelUrl,
+            headerName,
+            keys: ApiKeyModel,
+            roles: RoleModel,
+            portalSecret: options.portalSecret || (0, panelRequest_1.portalSecretFrom)(subscriptionInternalSecret),
+            usage: usageAnalytics && ((keyId, now) => readUsage(ApiKeyModel, usageAnalytics, keyId, now)),
+            ...(purchaseHistoryEnabled && {
+                purchases: ask("/api/purchases"),
+                receipt: (apiKey, invoiceId) => fetchReceipt(subscriptionApiBaseUrl, subscriptionInternalSecret, apiKey, invoiceId),
+            }),
+            ...(subscriptionsEnabled && subscriptionApiBaseUrl && {
+                renewal: {
+                    status: ask("/api/subscription/status"),
+                    cancel: ask("/api/subscription/cancel", CANCEL_PATIENCE_MS, { method: "POST", body: "{}" }),
+                },
+            }),
+        });
     }
     // Public status page - no authentication required
     if (exposeStatusPage) {
