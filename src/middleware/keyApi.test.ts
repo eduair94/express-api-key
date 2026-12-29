@@ -108,6 +108,7 @@ async function main() {
     ])
     assert.deepEqual(view.renewal, { state: 'on', usd: 9, requests: 500, everyDays: 30, nextPaymentAt: '2027-01-10T00:00:00.000Z' })
     assert.equal(view.renewalUnread, false)
+    assert.equal('accessKeys' in view, false, 'only with a keyring')
     assert.deepEqual(view.packs, [])
     await request(app).get('/dashboard/api/key').set('x-rapidapi-key', KEY).expect(200)
     assert.equal((await model.findOne({ key: KEY }))!.requestCountMonth, 1, 'looking costs nothing')

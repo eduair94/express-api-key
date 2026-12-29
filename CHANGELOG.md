@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.16.0] - 2026-12-29
+### Added
+- With `keyring`, `GET <dashboardPath>/api/key` answers `accessKeys: true`, so a panel knows that it can offer them.
+
 ## [1.15.0] - 2026-12-29
 ### Added
 - `keyring`: up to 10 access keys for one balance, which the holder makes, sees and stops at

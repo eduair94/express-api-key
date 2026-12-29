@@ -230,7 +230,7 @@ the first recorded day is told since when its usage is recorded, instead of bein
 
 | Request | Answer |
 |---|---|
-| `GET <dashboardPath>/api/key?days=7\|30\|90` | Balance, limits, usage, forecast, payments and renewal. A part that cannot be read now is `null`; for the renewal `null` is "none" (or a first payment that is not confirmed yet), and `renewalUnread: true` says that it could not be read |
+| `GET <dashboardPath>/api/key?days=7\|30\|90` | Balance, limits, usage, forecast, payments and renewal. A part that cannot be read now is `null`; for the renewal `null` is "none" (or a first payment that is not confirmed yet), and `renewalUnread: true` says that it could not be read. `accessKeys: true` when the key can have [access keys](#7-access-keys-and-keys-stored-as-a-hash-optional) |
 | `GET <dashboardPath>/api/usage.csv?days=` | The usage file |
 | `GET <dashboardPath>/api/receipts/<invoiceId>` | The PDF receipt |
 | `POST <dashboardPath>/api/renewal/cancel` | Stops the automatic renewal |

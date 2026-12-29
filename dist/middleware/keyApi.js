@@ -242,6 +242,7 @@ function mountKeyApi(router, options) {
             // Null above is "none". This tells it from "not known now", when a renewal may well be on.
             renewalUnread: !!renewal && !renewalRead(subscription),
             packs: [],
+            ...(keyring && { accessKeys: true }),
         });
     }));
     if (usage) {
