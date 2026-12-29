@@ -103,6 +103,7 @@ async function main() {
     { // The holder makes, sees and stops them.
       await site.make('syn_holder')
       await site.make('syn_other')
+      assert.equal((await site.panel('get', '/key', 'syn_holder').expect(200)).body.accessKeys, true)
       const made = await site.access('syn_holder', 'Claude en el celular')
       assert.match(made.key, /^syna_[0-9a-f]{64}$/)
       const listed = await site.panel('get', '/access-keys', 'syn_holder').expect(200)
