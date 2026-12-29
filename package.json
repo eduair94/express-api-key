@@ -3,7 +3,7 @@
     "api_key_express": "./dist/api_key_express.js"
   },
   "name": "express-api-key",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {

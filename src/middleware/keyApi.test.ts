@@ -123,11 +123,11 @@ async function main() {
       plan: 'pro', status: 'active', requests: { total: 1000, used: 1, left: 999 }, per_second: 2,
       ends_at: endsAt.toISOString(), refills_at: null, last_used_on: new Date().toISOString().slice(0, 10), forecast: null, panel: 'https://key.site.example',
     })
-    assert.deepEqual([use.days, use.requests, use.charged, use.by_day.length], [7, 1, 1, 7])
+    assert.deepEqual([use.days, use.requests, use.charged, use.free, use.by_day.length], [7, 1, 1, 0, 7])
     const [row] = use.by_endpoint
     assert.equal(typeof row.average_ms, 'number')
     assert.deepEqual([use.by_endpoint.length, { ...row, average_ms: 0 }], [1, {
-      endpoint: 'GET /number/{number}', requests: 1, charged: 1, nothing_found: 0, invalid: 0, failed: 0, average_ms: 0,
+      endpoint: 'GET /number/{number}', requests: 1, charged: 1, free: 0, nothing_found: 0, invalid: 0, failed: 0, average_ms: 0,
     }])
     assert.deepEqual(use.refused, { too_fast: 0, used_up: 0, ended: 0 })
     assert.deepEqual([use.recorded_since, use.charged_only_before], [null, null])

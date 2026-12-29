@@ -88,6 +88,8 @@ export interface EndpointCounters {
   n: number
   /** Credits charged against the quota: one per charged call, unless the application prices them. */
   ch: number
+  /** The credits of `ch` above one per charged call: `ch - x` calls were charged. Absent while each costs one. */
+  x: number
   /** Answered with a result / with "not found". */
   ok: number
   nf: number
@@ -163,14 +165,18 @@ export function callIncrements(call: RecordedCall): Record<string, number> {
   const at = `e.${ENDPOINT_LABEL.test(call.endpoint) ? call.endpoint : OTHER_ENDPOINTS}`
   add(`${at}.n`)
   add(`h.${call.at.getUTCHours()}`)
+  const charge = (credits: number) => {
+    add(`${at}.ch`, credits)
+    add(`${at}.x`, credits - 1)
+  }
   if (call.aborted) {
     add(`${at}.ab`)
-    add(`${at}.ch`, call.credits ?? 0)
+    charge(call.credits ?? 0)
     return inc
   }
   const details = call.details ?? {}
   add(`${at}.${outcomeField(call.status, details)}`)
-  if (call.charged) add(`${at}.ch`, call.credits ?? 1)
+  if (call.charged) charge(call.credits ?? 1)
   const ms = Math.max(0, Math.round(call.durationMs))
   add(`${at}.ms`, ms)
   add(`${at}.t.${latencyBin(ms)}`)

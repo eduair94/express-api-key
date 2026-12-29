@@ -296,8 +296,8 @@ async function main() {
       const days = await reader.connection.collection('apikey_usage_daily').find().toArray()
       const { _id } = (await keys.findOne({ key }))!
       const day = days.find((d) => String(d.key) === String(_id))!
-      const { n, ch, ok, err, ab } = day.e['GET /report']
-      assert.deepEqual({ n, ch, ok, err, ab }, { n: 3, ch: 40, ok: 1, err: 1, ab: 1 })
+      const { n, ch, x, ok, err, ab } = day.e['GET /report']
+      assert.deepEqual({ n, ch, x, ok, err, ab }, { n: 3, ch: 40, x: 38, ok: 1, err: 1, ab: 1 })
       assert.equal(days.filter((d) => d.ref?.quota === 1).length, 1)
     }
 
