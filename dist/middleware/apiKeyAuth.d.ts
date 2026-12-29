@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { Mongoose } from "mongoose";
+import { type KeyringOptions } from '../keyring';
 import { IApiKey } from "../models/ApiKey";
 import { UsageAccountingOptions } from '../usageAccounting';
 import type { UsageAnalytics } from '../usageAnalytics';
@@ -18,6 +19,13 @@ export interface ApiKeyMiddlewareOptions {
     chargeMode?: ChargeMode;
     /** What a call costs in `reserve` mode (default: 1). */
     charge?: ChargeOptions;
+    /**
+     * Access keys: up to 10 more keys that spend the balance of one, made and
+     * stopped by its holder in the panel (`<dashboardPath>/api/access-keys`).
+     * With `mainKeys: 'hashed'` the keys that are sold are not readable in the
+     * database either. A key with `active: false` is refused, with all of its own.
+     */
+    keyring?: KeyringOptions;
     /** Trusted synchronous response policy. Explicit true skips both quota and debit accounting. */
     usageExempt?: (req: Request, res: Response) => boolean;
     /** Optional internal debit accounting; does not change which responses cost a credit. */
@@ -98,8 +106,10 @@ export interface RenewalOptions {
  *   additionalDays: 30,
  * });
  * ```
+ *
+ * With `keyring.mainKeys: 'hashed'`, pass the same `keyring`: `createRenewalFunction(mongoose, { keyring })`.
  */
-export declare function createRenewalFunction(mongoose: Mongoose): (key: string, options: RenewalOptions) => Promise<(import("mongoose").Document<unknown, {}, Omit<IApiKey, "usageAccounting">, {}, import("mongoose").DefaultSchemaOptions> & Omit<IApiKey, "usageAccounting"> & Required<{
+export declare function createRenewalFunction(mongoose: Mongoose, { keyring }?: Pick<ApiKeyMiddlewareOptions, 'keyring'>): (key: string, options: RenewalOptions) => Promise<(import("mongoose").Document<unknown, {}, Omit<IApiKey, "usageAccounting">, {}, import("mongoose").DefaultSchemaOptions> & Omit<IApiKey, "usageAccounting"> & Required<{
     _id: import("mongoose").Types.ObjectId;
 }> & {
     __v: number;

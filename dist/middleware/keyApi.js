@@ -1,6 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.ACCESS_KEY_REFUSED = void 0;
 exports.mountKeyApi = mountKeyApi;
+const keyring_1 = require("../keyring");
 const purchaseHistory_1 = require("../dashboard/purchaseHistory");
 const subscriptionPanel_1 = require("../dashboard/subscriptionPanel");
 const usageSummary_1 = require("../dashboard/usageSummary");
@@ -17,6 +19,13 @@ const attempts_1 = require("./attempts");
  *   GET  <base>/usage.csv?days=
  *   GET  <base>/receipts/:id
  *   POST <base>/renewal/cancel
+ *
+ * With a keyring, the holder also manages the access keys (see keyring.ts).
+ * These answer an access key with 403, except for `usagePath`:
+ *
+ *   GET    <base>/access-keys
+ *   POST   <base>/access-keys       { label } → the new key, this once
+ *   DELETE <base>/access-keys/:id
  *
  * 401 unknown key, 404 nothing there, 429 too many unknown keys or asked too often, 503 not now.
  */
@@ -53,7 +62,7 @@ function factsOf(key, role, now) {
         endsAt,
         refillsAt: refillsAt && refillsAt > now ? refillsAt : null,
         view: {
-            shown: (0, panelRequest_1.shownKey)(key.key),
+            shown: key.keyShown || (0, panelRequest_1.shownKey)(key.key),
             plan: key.role,
             requests,
             used,
@@ -155,8 +164,10 @@ function purchasesOf(answer, receipts) {
         }))
         : null;
 }
+/** What an access key hears where only the main key may ask. */
+exports.ACCESS_KEY_REFUSED = { error: "This key can only make calls", code: "ACCESS_KEY" };
 function mountKeyApi(router, options) {
-    const { base, usagePath, panelUrl, headerName, keys, roles, portalSecret, usage, purchases, receipt, renewal } = options;
+    const { base, usagePath, panelUrl, headerName, findKey, keyring, roles, portalSecret, usage, purchases, receipt, renewal } = options;
     /** Null when they cannot be read now: the holder is told so, and sees the rest. */
     const readUsage = (keyId, now) => usage(keyId, now).catch((error) => {
         console.error("[express-api-key] the usage of a key could not be read:", error.message);
@@ -182,19 +193,22 @@ function mountKeyApi(router, options) {
                 return tooMany();
             const [first, second] = forPrograms ? [headerName, "x-api-key"] : ["x-api-key", headerName];
             const typed = req.header(first) || req.header(second) || "";
-            const key = typed && typed.length <= 200 ? await keys.findOne({ key: typed }).select("-usageAccounting") : null;
-            if (!key) {
+            const found = typed && typed.length <= 200 ? await findKey(typed) : null;
+            if (!found) {
                 if ((named || !forPrograms) && wrongKeys.tooMany(visitor))
                     return tooMany();
                 return res.status(401).json({ error: typed ? "Invalid API key" : "API key missing" });
             }
+            const { key, accessId } = found;
+            if (accessId && !forPrograms)
+                return res.status(403).json(exports.ACCESS_KEY_REFUSED);
             if (forPrograms && key.get("active") === false)
                 return res.status(401).json({ error: "Invalid API key" });
             if (allowance.asked.tooMany(String(key._id))) {
                 res.setHeader("Retry-After", "60");
                 return res.status(429).json({ error: `This can be asked ${allowance.limit} times a minute. It was not counted.` });
             }
-            return await answer(key, req, res);
+            return await answer(key, req, res, typed);
         }
         catch (error) {
             return next(error);
@@ -208,14 +222,14 @@ function mountKeyApi(router, options) {
             return res.json(publicUsage(facts, records, req.query.days, now, panelUrl));
         }, { forPrograms: true, allowance: perMinute(USAGE_READS) }));
     }
-    router.get(`${base}/key`, withKey(async (key, req, res) => {
+    router.get(`${base}/key`, withKey(async (key, req, res, sent) => {
         const now = new Date();
         const facts = await readFacts(key, now);
         // One part that cannot be read now is null; the rest is still true.
         const [records, paid, subscription] = await Promise.all([
             usage ? readUsage(key._id, now) : null,
-            purchases ? purchases(key.key) : null,
-            renewal ? renewal.status(key.key) : null,
+            purchases ? purchases(sent) : null,
+            renewal ? renewal.status(sent) : null,
         ]);
         return res.json({
             version: 1,
@@ -240,8 +254,8 @@ function mountKeyApi(router, options) {
         }));
     }
     if (receipt) {
-        router.get(`${base}/receipts/:invoiceId`, withKey(async (key, req, res) => {
-            const found = await receipt(key.key, String(req.params.invoiceId));
+        router.get(`${base}/receipts/:invoiceId`, withKey(async (_key, req, res, sent) => {
+            const found = await receipt(sent, String(req.params.invoiceId));
             if (found === "unavailable")
                 return res.status(503).json({ error: "The receipt could not be prepared" });
             if (found === "missing" || found === "unsold")
@@ -254,8 +268,8 @@ function mountKeyApi(router, options) {
     if (renewal) {
         // Its own allowance: reading a lot never keeps a holder from ending the payments.
         const cancels = perMinute(PANEL_READS);
-        router.post(`${base}/renewal/cancel`, withKey(async (key, _req, res) => {
-            const answer = await renewal.cancel(key.key);
+        router.post(`${base}/renewal/cancel`, withKey(async (_key, _req, res, sent) => {
+            const answer = await renewal.cancel(sent);
             // The service may have stopped it and answered too late.
             if (!answer)
                 return res.status(503).json({ error: "It is not known whether the renewal was stopped. Read the key again in a minute." });
@@ -263,6 +277,22 @@ function mountKeyApi(router, options) {
                 return res.status(503).json({ error: "The renewal could not be stopped" });
             return res.json({ ok: true });
         }, { allowance: cancels }));
+    }
+    if (keyring) {
+        router.get(`${base}/access-keys`, withKey(async (key, _req, res) => res.json({ limit: keyring_1.MAX_ACCESS_KEYS, keys: await keyring.list(key._id) })));
+        router.post(`${base}/access-keys`, withKey(async (key, req, res) => {
+            var _a;
+            if (key.get("active") === false)
+                return res.status(409).json({ error: "This key was stopped" });
+            const made = await keyring.create(key._id, (_a = req.body) === null || _a === void 0 ? void 0 : _a.label);
+            if (made === "full")
+                return res.status(409).json({ error: `A key has up to ${keyring_1.MAX_ACCESS_KEYS} access keys` });
+            return res.status(201).json(made);
+        }));
+        // Its own allowance: reading a lot never keeps a holder from stopping a key that leaked.
+        router.delete(`${base}/access-keys/:id`, withKey(async (key, req, res) => (await keyring.revoke(key._id, String(req.params.id)))
+            ? res.json({ ok: true })
+            : res.status(404).json({ error: "No such access key" }), { allowance: perMinute(PANEL_READS) }));
     }
     // The panel signs who its visitor is, and hears here that something is not offered. Anybody else goes on to
     // the routes that the application itself may have under this path.

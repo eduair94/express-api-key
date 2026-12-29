@@ -4,6 +4,7 @@ exports.ApiKeyModel = exports.ApiKeySchema = void 0;
 const mongoose_1 = require("mongoose");
 exports.ApiKeySchema = new mongoose_1.Schema({
     key: { type: String, required: true, unique: true },
+    keyShown: { type: String },
     role: { type: String, required: true },
     createdAt: { type: Date, default: Date.now },
     daysValid: { type: Number, default: 30 }, // Default to 30 days

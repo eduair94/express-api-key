@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.15.0] - 2026-12-29
+### Added
+- `keyring`: up to 10 access keys for one balance, which the holder makes, sees and stops at
+  `<dashboardPath>/api/access-keys`. They only make calls and read `usagePath`, and are stored as a hash.
+- `keyring.mainKeys: 'hashed'`: the keys that are sold are not readable in the database either. The HTML dashboard is
+  not served in this mode.
+- `req.accessKeyId`: the access key that made the call. `req.apiKeyDoc` then never holds the main key.
+- `createRenewalFunction(mongoose, { keyring })`, for hashed keys.
+- `storedKey`, `shownKey` and `MAX_ACCESS_KEYS` are exported; `keyShown` in the key model.
+
+### Changed
+- With `keyring`, a key with `active: false` is refused. Without it nothing changes.
+
 ## [1.14.0] - 2026-12-29
 ### Added
 - `chargeMode: 'reserve'`: the credits of a call are taken before it is served, in one atomic update, only if the

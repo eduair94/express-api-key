@@ -1,7 +1,7 @@
 import type { Router } from "express";
 import type { Model } from "mongoose";
+import { type FoundKey, type Keyring } from "../keyring";
 import { type SummaryInput } from "../dashboard/usageSummary";
-import type { IApiKey } from "../models/ApiKey";
 import type { IRole } from "../models/Role";
 type UsageRecords = Omit<SummaryInput, "range" | "now">;
 /** The outcome of one call to the subscription service. */
@@ -20,7 +20,8 @@ export interface KeyApiOptions {
     /** The page of the key for a person, named in that answer. */
     panelUrl?: string;
     headerName: string;
-    keys: Model<IApiKey>;
+    findKey: (sent: string) => Promise<FoundKey | null>;
+    keyring?: Keyring;
     roles: Model<IRole>;
     /** Shared with the panel, which signs who its visitor is. */
     portalSecret: string;
@@ -34,5 +35,10 @@ export interface KeyApiOptions {
         cancel: (apiKey: string) => Promise<ServiceAnswer>;
     };
 }
+/** What an access key hears where only the main key may ask. */
+export declare const ACCESS_KEY_REFUSED: {
+    error: string;
+    code: string;
+};
 export declare function mountKeyApi(router: Router, options: KeyApiOptions): void;
 export {};

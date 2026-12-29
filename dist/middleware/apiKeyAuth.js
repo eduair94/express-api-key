@@ -14,6 +14,7 @@ const purchaseHistory_1 = require("../dashboard/purchaseHistory");
 const subscriptionPanel_1 = require("../dashboard/subscriptionPanel");
 const usageSection_1 = require("../dashboard/usageSection");
 const usageSummary_1 = require("../dashboard/usageSummary");
+const keyring_1 = require("../keyring");
 const ApiKey_1 = require("../models/ApiKey");
 const Role_1 = require("../models/Role");
 const usageAccounting_1 = require("../usageAccounting");
@@ -187,7 +188,7 @@ async function askService(baseUrl, internalSecret, apiKey, path, timeoutMs, init
     }
 }
 /**
- * In-memory pacing map: apiKey → its next free slot (epoch ms, see pacing.ts).
+ * In-memory pacing map: stored key → its next free slot (epoch ms, see pacing.ts).
  *
  * Because Node.js executes synchronous code on a single thread, checking
  * and setting this map is atomic — no two concurrent requests can both
@@ -205,6 +206,13 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
     const exposeStats = (_a = options.exposeStatsEndpoint) !== null && _a !== void 0 ? _a : false;
     const statsPath = options.statsEndpointPath || "/api-key-stats";
     const countOnly200 = (_b = options.countOnly200) !== null && _b !== void 0 ? _b : true; // Default to only counting 200 status
+    const keyring = options.keyring && new keyring_1.Keyring(mongoose, ApiKeyModel, options.keyring);
+    const findKey = async (sent) => {
+        if (keyring)
+            return keyring.find(sent);
+        const key = await ApiKeyModel.findOne({ key: sent }).select('-usageAccounting');
+        return key && { key };
+    };
     const usageAccounting = (0, usageAccounting_1.configureUsageAccounting)(options.usageAccounting);
     const usageAnalytics = options.usageAnalytics;
     let lastDebitWarningAt = -Infinity;
@@ -245,7 +253,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
         (0, dashboard_1.setSessionSecret)(options.sessionSecret);
     }
     // Initialize session store with MongoDB connection for persistence
-    if (exposeDashboard) {
+    if (exposeDashboard && !(keyring === null || keyring === void 0 ? void 0 : keyring.hashed)) {
         (0, dashboard_1.initSessionStore)(mongoose);
     }
     // Add cookie parser for dashboard session support
@@ -257,9 +265,15 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
     // Built-in stats endpoint
     if (exposeStats) {
         router.get(statsPath, async (req, res) => {
-            var _a, _b, _c, _d;
+            var _a, _b, _c, _d, _e;
             const apiKey = req.header(headerName);
-            const apiKeyDoc = await ApiKeyModel.findOne({ key: apiKey }).select('-usageAccounting');
+            const sent = keyring && await keyring.find(apiKey !== null && apiKey !== void 0 ? apiKey : "");
+            if (sent === null || sent === void 0 ? void 0 : sent.accessId)
+                return res.status(403).json(keyApi_1.ACCESS_KEY_REFUSED);
+            if ((sent === null || sent === void 0 ? void 0 : sent.key.get("active")) === false)
+                return res.status(401).json({ error: "Invalid API key" });
+            const apiKeyDoc = keyring
+                ? (_a = sent === null || sent === void 0 ? void 0 : sent.key) !== null && _a !== void 0 ? _a : null : await ApiKeyModel.findOne({ key: apiKey }).select('-usageAccounting');
             const roleInfo = apiKeyDoc ? await RoleModel.findOne({ name: apiKeyDoc.role }) : null;
             if (!apiKeyDoc) {
                 return res.status(404).json({ error: "API key not found" });
@@ -276,7 +290,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
                 }
             }
             // Effective cap: per-key override > role > default
-            const effectiveCap = (_b = (_a = apiKeyDoc.maxMonthlyUsage) !== null && _a !== void 0 ? _a : roleInfo === null || roleInfo === void 0 ? void 0 : roleInfo.maxMonthlyUsage) !== null && _b !== void 0 ? _b : 10000;
+            const effectiveCap = (_c = (_b = apiKeyDoc.maxMonthlyUsage) !== null && _b !== void 0 ? _b : roleInfo === null || roleInfo === void 0 ? void 0 : roleInfo.maxMonthlyUsage) !== null && _c !== void 0 ? _c : 10000;
             // Quota reset window: only role-based keys auto-reset every 30d.
             // Per-key paid quotas never auto-reset → resetAt is null.
             let resetAt = null;
@@ -292,7 +306,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
             else if (expiresAt && now > expiresAt) {
                 status = "expired";
             }
-            const requestRemaining = Math.max(0, effectiveCap - ((_c = apiKeyDoc.requestCountMonth) !== null && _c !== void 0 ? _c : 0));
+            const requestRemaining = Math.max(0, effectiveCap - ((_d = apiKeyDoc.requestCountMonth) !== null && _d !== void 0 ? _d : 0));
             // Seconds-until-reset (RapidAPI convention). Null when N/A.
             const requestReset = resetAt
                 ? Math.max(0, Math.floor((resetAt.getTime() - now.getTime()) / 1000))
@@ -304,7 +318,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
                 res.setHeader("x-ratelimit-requests-reset", String(requestReset));
             }
             return res.json({
-                key: apiKeyDoc.key,
+                key: keyring ? apiKeyDoc.keyShown || (0, panelRequest_1.shownKey)(apiKeyDoc.key) : apiKeyDoc.key,
                 role: apiKeyDoc.role,
                 status,
                 // New canonical fields — always typed consistently
@@ -316,7 +330,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
                 lastUsedAt: apiKeyDoc.lastUsedAt
                     ? new Date(apiKeyDoc.lastUsedAt).toISOString()
                     : null,
-                requestCountMonth: (_d = apiKeyDoc.requestCountMonth) !== null && _d !== void 0 ? _d : 0,
+                requestCountMonth: (_e = apiKeyDoc.requestCountMonth) !== null && _e !== void 0 ? _e : 0,
                 requestCountStart: apiKeyDoc.requestCountStart
                     ? new Date(apiKeyDoc.requestCountStart).toISOString()
                     : null,
@@ -333,10 +347,13 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
             sessionExpiry,
             cookiePath: dashboardPath,
         };
+        // The pages keep the key that was typed in a session. An application that
+        // stores no readable key does not mount them, only the JSON of its panel.
+        const pages = (keyring === null || keyring === void 0 ? void 0 : keyring.hashed) ? (0, express_1.Router)() : router;
         // The stylesheet every dashboard page links to.
-        router.get(`${dashboardPath}/css`, (_req, res) => sendDashboardCss(res));
+        pages.get(`${dashboardPath}/css`, (_req, res) => sendDashboardCss(res));
         // Login page (GET) - show login form or redirect to dashboard if already logged in
-        router.get(`${dashboardPath}/login`, async (req, res) => {
+        pages.get(`${dashboardPath}/login`, async (req, res) => {
             const sessionApiKey = await (0, dashboard_1.getSessionApiKey)(req, sessionOptions);
             if (sessionApiKey) {
                 // Already logged in, redirect to dashboard
@@ -346,7 +363,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
             return res.send((0, dashboard_1.renderLoginPage)({ dashboardPath }));
         });
         // Login handler (POST) - validate API key and create session
-        router.post(`${dashboardPath}/login`, async (req, res) => {
+        pages.post(`${dashboardPath}/login`, async (req, res) => {
             var _a;
             // A plain string only: the body parsers turn `apiKey[$regex]=…` into an
             // operator object, and findOne({ key: <object> }) matched stored keys —
@@ -373,12 +390,12 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
             return res.redirect(dashboardPath);
         });
         // Logout handler - destroy session and redirect to login
-        router.get(`${dashboardPath}/logout`, async (req, res) => {
+        pages.get(`${dashboardPath}/logout`, async (req, res) => {
             await (0, dashboard_1.destroySession)(req, res, sessionOptions);
             return res.redirect(`${dashboardPath}/login`);
         });
         // Main dashboard route - requires valid session
-        router.get(dashboardPath, async (req, res) => {
+        pages.get(dashboardPath, async (req, res) => {
             var _a;
             var _b, _c, _d, _e, _f, _g, _h, _j;
             // Check for session-based authentication first
@@ -472,7 +489,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
         });
         if (usageAnalytics) {
             // The same numbers per day and endpoint, for a spreadsheet.
-            router.get(`${dashboardPath}/usage.csv`, async (req, res) => {
+            pages.get(`${dashboardPath}/usage.csv`, async (req, res) => {
                 const apiKey = (await (0, dashboard_1.getSessionApiKey)(req, sessionOptions)) || req.header(headerName) || null;
                 const keyDoc = apiKey ? await ApiKeyModel.findOne({ key: apiKey }).select('_id') : null;
                 if (!keyDoc)
@@ -497,7 +514,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
             });
         }
         if (subscriptionsEnabled) {
-            router.post(`${dashboardPath}/subscription/change`, async (req, res) => {
+            pages.post(`${dashboardPath}/subscription/change`, async (req, res) => {
                 var _a;
                 const apiKey = await (0, dashboard_1.getSessionApiKey)(req, sessionOptions);
                 if (!apiKey)
@@ -517,7 +534,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
                 }
                 return res.redirect(dashboardPath);
             });
-            router.post(`${dashboardPath}/subscription/cancel`, async (req, res) => {
+            pages.post(`${dashboardPath}/subscription/cancel`, async (req, res) => {
                 const apiKey = await (0, dashboard_1.getSessionApiKey)(req, sessionOptions);
                 if (!apiKey)
                     return res.redirect(`${dashboardPath}/login`);
@@ -529,7 +546,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
         }
         if (purchaseHistoryEnabled) {
             // One purchase's PDF receipt, fetched for the signed-in key only.
-            router.get(`${dashboardPath}/receipts/:invoiceId`, async (req, res) => {
+            pages.get(`${dashboardPath}/receipts/:invoiceId`, async (req, res) => {
                 const apiKey = (await (0, dashboard_1.getSessionApiKey)(req, sessionOptions)) || req.header(headerName) || null;
                 if (!apiKey)
                     return res.redirect(`${dashboardPath}/login`);
@@ -561,7 +578,8 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
             usagePath: options.usagePath,
             panelUrl: options.panelUrl,
             headerName,
-            keys: ApiKeyModel,
+            findKey,
+            keyring,
             roles: RoleModel,
             portalSecret: options.portalSecret || (0, panelRequest_1.portalSecretFrom)(subscriptionInternalSecret),
             usage: usageAnalytics && ((keyId, now) => readUsage(ApiKeyModel, usageAnalytics, keyId, now)),
@@ -589,13 +607,14 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
     }
     // Main middleware
     const apiKeyAuthMiddleware = async function (req, res, next) {
-        var _a, _b, _c, _d;
+        var _a, _b, _c, _d, _e, _f;
         const apiKey = req.header(headerName);
         if (!apiKey) {
             return res.status(401).json({ error: "API key missing" });
         }
         // Find API key in MongoDB
-        let keyDoc = await ApiKeyModel.findOne({ key: apiKey }).select('-usageAccounting');
+        let found = await findKey(apiKey);
+        let keyDoc = (_a = found === null || found === void 0 ? void 0 : found.key) !== null && _a !== void 0 ? _a : null;
         let now = new Date();
         let roleConfig = {};
         let resetConflicts = 0;
@@ -603,8 +622,10 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
         // Otherwise a delayed request could erase a newer debit or undo a renewal.
         // On a CAS miss, reload before checking expiration, role and quota again.
         while (true) {
-            if (!keyDoc)
+            // `active: false` was enforced by the applications; with a keyring it is here.
+            if (!keyDoc || (keyring && keyDoc.get("active") === false)) {
                 return res.status(401).json({ error: "Invalid API key" });
+            }
             if (isKeyExpired(keyDoc, new Date())) {
                 usageAnalytics === null || usageAnalytics === void 0 ? void 0 : usageAnalytics.refuse(keyDoc._id, 'expired');
                 return res.status(401).json({ error: "API key expired" });
@@ -633,7 +654,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
             }
             const reset = await ApiKeyModel.findOneAndUpdate({
                 _id: keyDoc._id,
-                key: apiKey,
+                key: keyDoc.key,
                 requestCountStart: observedQuotaField(keyDoc, 'requestCountStart'),
                 maxMonthlyUsage: observedQuotaField(keyDoc, 'maxMonthlyUsage'),
                 expiresAt: observedQuotaField(keyDoc, 'expiresAt'),
@@ -645,10 +666,13 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
                 break;
             }
             resetConflicts++;
-            keyDoc = await ApiKeyModel.findOne({ key: apiKey }).select('-usageAccounting');
+            found = await findKey(apiKey);
+            keyDoc = (_b = found === null || found === void 0 ? void 0 : found.key) !== null && _b !== void 0 ? _b : null;
         }
+        // What finds the document in the updates below. Access keys share it, and so its pace.
+        const stored = keyDoc.key;
         // Minimum interval between requests (per-key override > role config > default 2s)
-        const minInterval = (_a = keyDoc.minIntervalSeconds) !== null && _a !== void 0 ? _a : (typeof roleConfig.minIntervalSeconds === "number" ? roleConfig.minIntervalSeconds : 2);
+        const minInterval = (_c = keyDoc.minIntervalSeconds) !== null && _c !== void 0 ? _c : (typeof roleConfig.minIntervalSeconds === "number" ? roleConfig.minIntervalSeconds : 2);
         const minIntervalMs = minInterval * 1000;
         const tooFast = (waitMs) => {
             usageAnalytics === null || usageAnalytics === void 0 ? void 0 : usageAnalytics.refuse(keyDoc._id, 'rate');
@@ -663,11 +687,11 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
         // Synchronous check + set: immune to TOCTOU because Node.js is
         // single-threaded for synchronous code — no concurrent request can
         // read the map between our check and our set.
-        const slotInMemory = nextSlotMap.get(apiKey);
+        const slotInMemory = nextSlotMap.get(stored);
         const decision = (0, pacing_1.pace)(slotInMemory, now.getTime(), minIntervalMs);
         if (!decision.allowed)
             return tooFast(decision.waitMs);
-        nextSlotMap.set(apiKey, decision.nextSlot);
+        nextSlotMap.set(stored, decision.nextSlot);
         // --- Atomic pacing in the database ---
         // Even though the in-memory check covers single-process deployments,
         // this atomic findOneAndUpdate protects multi-process / cluster setups
@@ -678,23 +702,25 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
         const slotFilter = minIntervalMs > 0
             ? { $or: [{ nextSlotAt: null }, { nextSlotAt: { $lte: latestSlotAllowed } }] }
             : {};
-        const booked = await ApiKeyModel.findOneAndUpdate({ key: apiKey, ...slotFilter }, [{ $set: {
+        const booked = await ApiKeyModel.findOneAndUpdate({ key: stored, ...slotFilter }, [{ $set: {
                     lastUsedAt: now,
                     nextSlotAt: { $add: [{ $max: ['$nextSlotAt', now] }, minIntervalMs] },
                 } }], { returnDocument: "after", updatePipeline: true, projection: { _id: 1 } });
         if (!booked) {
             // Give the slot back, so the next request re-checks cleanly.
             if (slotInMemory !== undefined)
-                nextSlotMap.set(apiKey, slotInMemory);
+                nextSlotMap.set(stored, slotInMemory);
             else
-                nextSlotMap.delete(apiKey);
+                nextSlotMap.delete(stored);
             return tooFast(minIntervalMs);
         }
+        if (found === null || found === void 0 ? void 0 : found.accessId)
+            keyring.touch(found.accessId, now);
         // Monthly cap (per-key override > role config > default 10k)
-        const monthlyCap = (_b = keyDoc.maxMonthlyUsage) !== null && _b !== void 0 ? _b : (typeof roleConfig.maxMonthlyUsage === "number" ? roleConfig.maxMonthlyUsage : 10000);
+        const monthlyCap = (_d = keyDoc.maxMonthlyUsage) !== null && _d !== void 0 ? _d : (typeof roleConfig.maxMonthlyUsage === "number" ? roleConfig.maxMonthlyUsage : 10000);
         // Mirror RapidAPI rate-limit headers on every authenticated response.
         // Lets proxy/clients use one code path (header-driven) and skip parsing JSON.
-        const remainingBeforeInc = Math.max(0, monthlyCap - ((_c = keyDoc.requestCountMonth) !== null && _c !== void 0 ? _c : 0));
+        const remainingBeforeInc = Math.max(0, monthlyCap - ((_e = keyDoc.requestCountMonth) !== null && _e !== void 0 ? _e : 0));
         let resetSecondsHeader = null;
         if (!keyDoc.maxMonthlyUsage && keyDoc.requestCountStart) {
             const resetMs = new Date(keyDoc.requestCountStart).getTime() + 30 * 24 * 60 * 60 * 1000;
@@ -705,13 +731,24 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
         if (resetSecondsHeader !== null) {
             res.setHeader("x-ratelimit-requests-reset", String(resetSecondsHeader));
         }
-        if (!reserve && ((_d = keyDoc.requestCountMonth) !== null && _d !== void 0 ? _d : 0) >= monthlyCap) {
+        if (!reserve && ((_f = keyDoc.requestCountMonth) !== null && _f !== void 0 ? _f : 0) >= monthlyCap) {
             usageAnalytics === null || usageAnalytics === void 0 ? void 0 : usageAnalytics.refuse(keyDoc._id, 'quota');
             return res.status(429).json({ error: "Monthly quota exceeded" });
         }
         // Endpoint authorization can be handled by route-level middleware (see allowRoles)
         // Attach key info to request for downstream use
+        if ((found === null || found === void 0 ? void 0 : found.accessId) || (keyring === null || keyring === void 0 ? void 0 : keyring.hashed)) {
+            // The application may answer with this document. Whoever holds an access key
+            // must not get the main one from it. Not marked as a change: a `save()` of the
+            // application leaves the stored key as it is.
+            // `overwriteImmutable`: an application may have registered this model with its own schema.
+            keyDoc.set("key", keyDoc.keyShown || (0, panelRequest_1.shownKey)(stored), { overwriteImmutable: true });
+            keyDoc.unmarkModified("key");
+        }
         req.apiKeyDoc = keyDoc;
+        // For an application with account pages of its own: they are for the main key only.
+        if (found === null || found === void 0 ? void 0 : found.accessId)
+            req.accessKeyId = String(found.accessId);
         // The response status decides billing exactly as before. Accounting, when
         // enabled, is part of that same atomic write, never a second operation.
         // Decided once, when the response has finished: the debit and the usage
@@ -793,7 +830,7 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
             if (isCharged()) {
                 const completedAt = new Date();
                 const category = usageAccounting ? (0, usageAccounting_1.usageCategory)(usageAccounting, req, res) : 'unknown';
-                void (0, usageAccounting_1.persistUsageDebit)(ApiKeyModel, apiKey, usageAccounting, category, completedAt).then((outcome) => {
+                void (0, usageAccounting_1.persistUsageDebit)(ApiKeyModel, stored, usageAccounting, category, completedAt).then((outcome) => {
                     // Never retry here: the debit may have been written.
                     if (outcome !== 'confirmed')
                         warn(`usage debit ${outcome}; no automatic retry`);
@@ -835,9 +872,13 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
  *   additionalDays: 30,
  * });
  * ```
+ *
+ * With `keyring.mainKeys: 'hashed'`, pass the same `keyring`: `createRenewalFunction(mongoose, { keyring })`.
  */
-function createRenewalFunction(mongoose) {
+function createRenewalFunction(mongoose, { keyring } = {}) {
     const ApiKeyModel = getOrCreateModel(mongoose, "ApiKey", ApiKey_1.ApiKeySchema);
+    // Its options are checked here, not at the first payment.
+    const hashed = !!keyring && new keyring_1.Keyring(mongoose, ApiKeyModel, keyring).hashed;
     return async function renewApiKey(key, options) {
         var _a;
         if (!options.additionalRequests || options.additionalRequests <= 0) {
@@ -855,7 +896,7 @@ function createRenewalFunction(mongoose) {
         // two concurrent renewals (e.g. payment webhook retries) target the same key.
         // Pipeline computes the effective current expiry, decides if the key is
         // expired, then sets the new expiry/quota in a single document operation.
-        const updated = await ApiKeyModel.findOneAndUpdate({ key }, [
+        const updated = await ApiKeyModel.findOneAndUpdate({ key: hashed ? (0, keyring_1.storedKey)(keyring.secret, key) : key }, [
             {
                 $set: {
                     // Effective current expiry: explicit expiresAt > daysValid calc > now

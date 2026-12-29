@@ -240,6 +240,7 @@ the first recorded day is told since when its usage is recorded, instead of bein
 waits up to 28 seconds for the payment service. Your own routes under `<dashboardPath>/api` keep working, except
 these four, and except for requests that the panel signed: those get a 404.
 None of these uses the balance. No answer holds the key, only its last characters.
+With [access keys](#7-access-keys-and-keys-stored-as-a-hash-optional) there are three more.
 
 Call it from the panel's server, never from a browser. That server names each visitor, so one person
 guessing keys does not lock out the rest (an unsigned address is only refused its unknown keys): `x-portal-visitor`, `x-portal-ts` (unix seconds) and
@@ -284,6 +285,43 @@ recorded, and before `charged_only_before` only the charged requests, so the zer
 
 A site that keeps its keys in SQLite can answer the same with the counters and sums of
 `npm run pack:sites` (see `src/sites/index.ts`).
+
+### 7. Access keys, and keys stored as a hash (optional)
+
+An assistant, a script or a colleague should not hold the key that was bought. With `keyring` its holder makes up
+to 10 access keys, which spend the same balance at the same pace, and stops one without touching the others:
+
+```ts
+createApiKeyMiddlewareWithConnection(mongoose, {
+  exposeDashboard: true,
+  keyring: { secret: process.env.KEYRING_SECRET!, accessPrefix: "abca" }, // 32 characters or more
+});
+```
+
+| Request, with the main key | Answer |
+|---|---|
+| `GET <dashboardPath>/api/access-keys` | `{ limit, keys: [{ id, label, shown, createdAt, lastUsedAt }] }` |
+| `POST <dashboardPath>/api/access-keys` with `{ "label": "Claude" }` | `201` with the same fields and `key`, **this once**; `409` when there are 10, or the main key was stopped |
+| `DELETE <dashboardPath>/api/access-keys/<id>` | Stops it from the next call on; `404` when this key has no such one |
+
+- An access key makes calls and reads `usagePath`. The panel and the stats endpoint answer it with `403` and
+  `code: "ACCESS_KEY"`: it cannot see payments, stop the renewal or make more keys.
+- In your routes, `req.accessKeyId` is set when an access key made the call, and `req.apiKeyDoc.key` is then only what
+  may be shown of the main key (with `mainKeys: "hashed"`, on every call). Find the document by `_id`, not by `key`, and
+  never write it back whole with an update: that would store the shown text. `save()` is safe. Refuse access keys in
+  account pages of your own.
+- With `keyring`, a key whose document has `active: false` gets a `401`, and so do all of its access keys.
+- Access keys are stored as a keyed hash in the collection `access_keys`. Whoever reads the database cannot use them.
+- `accessPrefix` is 1 to 12 letters, and must not be the beginning (up to the `_`) of the keys you sell.
+- Keep the secret outside the database. If it changes, every hashed key stops working.
+
+`mainKeys: "hashed"` does the same for the keys you sell: `key` holds `storedKey(secret, key)` and `keyShown` what may
+be shown of it (`shownKey(key)`). Both functions are exported, for the code that creates the keys. Do not create them
+with the CLI or the Discord bot: they write readable keys, which this mode does not accept. Renew with
+`createRenewalFunction(mongoose, { keyring })`. Every process on that database needs the same `keyring`: one without
+it takes the stored text for a key. It is meant for a new service: the readable keys of an existing one stop working
+until each document is rewritten. The HTML dashboard is not served in this mode, because its session keeps the key
+that was typed; use the JSON of section 6.
 
 ## CLI Usage
 
