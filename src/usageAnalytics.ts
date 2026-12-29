@@ -86,7 +86,7 @@ export interface UsageAnalyticsOptions {
 export interface EndpointCounters {
   /** Calls. */
   n: number
-  /** Calls charged against the quota. */
+  /** Credits charged against the quota: one per charged call, unless the application prices them. */
   ch: number
   /** Answered with a result / with "not found". */
   ok: number
@@ -148,6 +148,8 @@ export interface RecordedCall {
   /** The caller hung up before the answer was delivered. */
   aborted?: boolean
   charged: boolean
+  /** Credits it cost. Default: 1 when charged and delivered. */
+  credits?: number
   durationMs: number
   details?: UsageCallDetails
 }
@@ -163,11 +165,12 @@ export function callIncrements(call: RecordedCall): Record<string, number> {
   add(`h.${call.at.getUTCHours()}`)
   if (call.aborted) {
     add(`${at}.ab`)
+    add(`${at}.ch`, call.credits ?? 0)
     return inc
   }
   const details = call.details ?? {}
   add(`${at}.${outcomeField(call.status, details)}`)
-  if (call.charged) add(`${at}.ch`)
+  if (call.charged) add(`${at}.ch`, call.credits ?? 1)
   const ms = Math.max(0, Math.round(call.durationMs))
   add(`${at}.ms`, ms)
   add(`${at}.t.${latencyBin(ms)}`)
@@ -222,8 +225,14 @@ export class UsageAnalytics {
   /**
    * Watch one authenticated call and record it once it ends. Nothing here may
    * break a response: classifier errors cost the detail, not the call.
+   *
+   * `charged`: whether a delivered answer was charged, or how many credits it
+   * cost. `chargedOnAbort`: the same when the caller hung up (default: free).
    */
-  watch(req: Request, res: Response, keyId: unknown, isCharged: () => boolean): void {
+  watch(
+    req: Request, res: Response, keyId: unknown,
+    charged: () => boolean | number, chargedOnAbort: () => number = () => 0,
+  ): void {
     const startedAt = Date.now()
     let endpoint: string | undefined
     try { endpoint = this.options.endpoint(req) } catch { /* "Other endpoints" */ }
@@ -233,17 +242,19 @@ export class UsageAnalytics {
       done = true
       const now = Date.now()
       let details: UsageCallDetails | undefined
-      let charged = false
-      if (!aborted) {
+      let credits = 0
+      if (aborted) credits = chargedOnAbort()
+      else {
         try { details = this.options.details?.(req, res) } catch { /* no details */ }
-        try { charged = isCharged() || this.options.chargedByApp?.(req, res) === true } catch { /* not charged */ }
+        try { credits = Number(charged()) || Number(this.options.chargedByApp?.(req, res) === true) } catch { /* not charged */ }
       }
       this.record(keyId, {
         at: new Date(now),
         endpoint: endpoint || OTHER_ENDPOINTS,
         status: res.statusCode,
         aborted,
-        charged,
+        charged: credits > 0,
+        credits,
         durationMs: now - startedAt,
         details,
       })

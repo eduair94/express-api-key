@@ -3,11 +3,21 @@ import { Mongoose } from "mongoose";
 import { IApiKey } from "../models/ApiKey";
 import { UsageAccountingOptions } from '../usageAccounting';
 import type { UsageAnalytics } from '../usageAnalytics';
+import { type ChargeMode, type ChargeOptions } from './reserveCharge';
 export interface ApiKeyMiddlewareOptions {
     headerName?: string;
     exposeStatsEndpoint?: boolean;
     statsEndpointPath?: string;
     countOnly200?: boolean;
+    /**
+     * `reserve` takes the credits of a call before serving it, so calls made at
+     * the same moment never pass the balance (default: `finish`, one credit when
+     * the answer has finished). An answer that is not charged gets them back:
+     * the same rules as `finish`, and never for a 5xx.
+     */
+    chargeMode?: ChargeMode;
+    /** What a call costs in `reserve` mode (default: 1). */
+    charge?: ChargeOptions;
     /** Trusted synchronous response policy. Explicit true skips both quota and debit accounting. */
     usageExempt?: (req: Request, res: Response) => boolean;
     /** Optional internal debit accounting; does not change which responses cost a credit. */

@@ -159,6 +159,43 @@ already does. `npm run test:usage` exercises MongoDB 8.2.6 locally with Mongoose
 `npm run test:quota-reset` uses the same matrix for deterministic reset races,
 concurrent renewals, expiration changes and legacy null/missing fields.
 
+### Charging before serving, and calls that cost more than one credit (optional)
+
+By default a call costs one credit, charged when its answer has finished. With `chargeMode: 'reserve'` its cost is
+taken before it is served, so the calls in flight count too: the balance is a strict limit, also across processes.
+
+```typescript
+app.use(createApiKeyMiddlewareWithConnection(mongoose, {
+  chargeMode: 'reserve',
+  charge: { // optional: without it every call costs 1
+    // A whole number; 0 = free, also with an empty balance. Express also serves /Report and /report/.
+    cost: (req) => (/^\/report\/?$/i.test(req.path) ? 20 : 1),
+    settle: (req, res) => res.locals.credits, // optional: what it cost in the end, at most `cost`
+    refusalStatus: 402,                       // default 429
+  },
+}));
+```
+
+- The cost is taken in one atomic update, only if the balance covers all of it. Otherwise the call is refused with
+  `{ error, cost, remaining, topUpUrl }` (`topUpUrl` is your `renewUrl`, without the key).
+- When the answer ends, the credits go back if it is not charged: `countOnly200` and `usageExempt` decide as in the
+  default mode, and an answer with status 5xx is always free. A caller that hangs up pays nothing before the answer
+  starts, and the answer once it did.
+- An open reservation is an entry of the key's document (`openReservations`, never serialized). If the process dies, its
+  credits go back after `holdMs` (default 10 minutes; set it above your slowest answer). An answer that takes longer is
+  charged when it ends, up to a day later. Every process returns the expired ones once a minute.
+- Going back to the default mode: run `returnExpiredReservations(ApiKeyModel)` once `holdMs` has passed, because nothing
+  returns the open ones there.
+- If the database does not answer, the call gets a 503 and is not served. If `cost` throws or returns something that is
+  not a whole number, it gets a 500 and is not served. If `settle` does, the whole `cost` is charged (with a warning,
+  except for `undefined`). Both are synchronous.
+- `usageAccounting` records the final cost, in the update that settles the call. On the usage page "charged" then means
+  credits; its count of free calls is only right while every charged call costs 1.
+- One more write per call than the default mode. It needs MongoDB 4.2 or later (or what your driver asks for), and creates a sparse index on
+  `openReservations.expiresAt`. Code that changes `requestCountMonth` on its own does not see the reservations.
+
+`npm run test:reserve` proves it on an isolated `mongodb-memory-server`, with two processes and a killed one.
+
 ### 5. Usage analytics on the dashboard (optional)
 
 ```typescript
@@ -308,6 +345,7 @@ npx api_key_express genkeys premium 30 10
 - `401 { error: 'API key expired' }`
 - `429 { error: 'Requests must be at least X seconds apart', retryAfterMs }` with a `Retry-After` header
 - `429 { error: 'Monthly quota exceeded' }`
+- `429` or `402 { error, cost, remaining, topUpUrl? }`, `500` (no price) and `503` (no database) with `chargeMode: 'reserve'`
 - `401 { error: 'Endpoint not allowed for your role' }`
 - `401 { error: 'Insufficient permissions' }`
 

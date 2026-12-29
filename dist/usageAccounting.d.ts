@@ -28,11 +28,16 @@ export interface UsageAccountingConfig {
     category?: UsageAccountingOptions['category'];
 }
 export declare function configureUsageAccounting(options: UsageAccountingOptions | undefined): UsageAccountingConfig | undefined;
+/** A callback that is async by mistake cannot create an unhandled rejection. */
+export declare function ignoreRejection(value: unknown): void;
 export declare function usageCategory(config: UsageAccountingConfig, req: Request, res: Response): string;
 /**
+ * The `usageAccounting` value after charging `credits` to a category.
  * MongoDB 4.2+ expressions only. All increments read the current document,
  * including under concurrent calls; there is no read/modify/write in JS.
  */
+export declare function accountingAfter(config: UsageAccountingConfig, category: string, completedAt: Date, credits: number): Record<string, unknown>;
+/** One credit charged when its answer has finished, with its accounting. */
 export declare function usageDebitPipeline(config: UsageAccountingConfig, category: string, completedAt: Date): Record<string, unknown>[];
 export type DebitWriteOutcome = 'confirmed' | 'not_applied' | 'unacknowledged' | 'failed';
 /** One attempt only. A lost acknowledgement must never trigger another debit. */

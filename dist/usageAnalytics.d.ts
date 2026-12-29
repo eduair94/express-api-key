@@ -53,7 +53,7 @@ export interface UsageAnalyticsOptions {
 export interface EndpointCounters {
     /** Calls. */
     n: number;
-    /** Calls charged against the quota. */
+    /** Credits charged against the quota: one per charged call, unless the application prices them. */
     ch: number;
     /** Answered with a result / with "not found". */
     ok: number;
@@ -104,6 +104,8 @@ export interface RecordedCall {
     /** The caller hung up before the answer was delivered. */
     aborted?: boolean;
     charged: boolean;
+    /** Credits it cost. Default: 1 when charged and delivered. */
+    credits?: number;
     durationMs: number;
     details?: UsageCallDetails;
 }
@@ -124,8 +126,11 @@ export declare class UsageAnalytics {
     /**
      * Watch one authenticated call and record it once it ends. Nothing here may
      * break a response: classifier errors cost the detail, not the call.
+     *
+     * `charged`: whether a delivered answer was charged, or how many credits it
+     * cost. `chargedOnAbort`: the same when the caller hung up (default: free).
      */
-    watch(req: Request, res: Response, keyId: unknown, isCharged: () => boolean): void;
+    watch(req: Request, res: Response, keyId: unknown, charged: () => boolean | number, chargedOnAbort?: () => number): void;
     record(keyId: unknown, call: RecordedCall): void;
     /** A call turned away before it reached an endpoint. */
     refuse(keyId: unknown, reason: UsageRefusal, at?: Date): void;

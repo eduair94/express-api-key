@@ -13,17 +13,19 @@ exports.ApiKeySchema = new mongoose_1.Schema({
     requestCountStart: { type: Date },
     // Internal, bounded aggregates. No defaults: opt-out keys stay untouched.
     usageAccounting: { type: mongoose_1.Schema.Types.Mixed, select: false },
+    openReservations: { type: mongoose_1.Schema.Types.Mixed, select: false },
     // Per-key overrides (when set, these take priority over role defaults)
     maxMonthlyUsage: { type: Number, default: null },
     minIntervalSeconds: { type: Number, default: null },
     expiresAt: { type: Date, default: null },
 });
-// Explicitly selecting accounting for an internal job must not accidentally
+// Explicitly selecting an internal field for a job must not accidentally
 // expose it when a document is later serialized for an API or dashboard.
-const hideUsageAccounting = (_doc, value) => {
+const hideInternals = (_doc, value) => {
     delete value.usageAccounting;
+    delete value.openReservations;
     return value;
 };
-exports.ApiKeySchema.set('toJSON', { transform: hideUsageAccounting });
-exports.ApiKeySchema.set('toObject', { transform: hideUsageAccounting });
+exports.ApiKeySchema.set('toJSON', { transform: hideInternals });
+exports.ApiKeySchema.set('toObject', { transform: hideInternals });
 exports.ApiKeyModel = (0, mongoose_1.model)("ApiKey", exports.ApiKeySchema);

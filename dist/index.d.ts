@@ -3,6 +3,8 @@ export type { RenewLinkOptions } from "./dashboard/renewLinks";
 export * from "./middleware/allowRoles";
 export * from "./middleware/apiKeyAuth";
 export { createRenewalFunction } from "./middleware/apiKeyAuth";
+export type { ChargeMode, ChargeOptions } from './middleware/reserveCharge';
+export { RESERVATION_HOLD_MS, returnExpired as returnExpiredReservations } from './reservations';
 export * from "./models/ApiKey";
 export * from "./models/Role";
 export { portalSecretFrom } from './panelRequest';

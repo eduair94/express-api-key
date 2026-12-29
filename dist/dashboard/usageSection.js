@@ -178,7 +178,8 @@ function dailyChart(s) {
             tip: tooltip(point),
             parts: [
                 { value: point.charged, color: CHARGED },
-                { value: point.calls - point.charged, color: FREE },
+                // Fewer calls than credits: calls that cost more than one.
+                { value: Math.max(0, point.calls - point.charged), color: FREE },
             ],
         })),
         ariaLabel: `Calls per day over the last ${s.range} days. Busiest day: ${tooltip(peak)}.`,

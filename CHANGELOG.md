@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.14.0] - 2026-12-29
+### Added
+- `chargeMode: 'reserve'`: the credits of a call are taken before it is served, in one atomic update, only if the
+  balance covers them, and go back when its answer is not charged. The calls in flight count too, also across
+  processes on one database. The default mode is unchanged.
+- `charge.cost(req)` / `charge.settle(req, res)`: calls that cost more than one credit, or nothing.
+- `returnExpiredReservations(model, keyId?)`, for a job that wants to return them itself.
+
+### Changed
+- `UsageAnalytics.watch` also takes the number of credits a call cost.
+
+### Fixed
+- `usageAccounting` works on MongoDB 4.2: it used `$isNumber`, which needs 4.4.
+
 ## [1.13.2] - 2026-12-27
 ### Fixed
 - `<dashboardPath>/api/*`: one key may ask 60 times a minute (429 with `Retry-After`). Each request reads the

@@ -54,7 +54,7 @@ function utcDay(time) {
 }
 /** The $inc paths one call adds to its key's day. */
 function callIncrements(call) {
-    var _a;
+    var _a, _b, _c;
     const inc = {};
     const add = (path, by = 1) => {
         var _a;
@@ -66,12 +66,13 @@ function callIncrements(call) {
     add(`h.${call.at.getUTCHours()}`);
     if (call.aborted) {
         add(`${at}.ab`);
+        add(`${at}.ch`, (_a = call.credits) !== null && _a !== void 0 ? _a : 0);
         return inc;
     }
-    const details = (_a = call.details) !== null && _a !== void 0 ? _a : {};
+    const details = (_b = call.details) !== null && _b !== void 0 ? _b : {};
     add(`${at}.${outcomeField(call.status, details)}`);
     if (call.charged)
-        add(`${at}.ch`);
+        add(`${at}.ch`, (_c = call.credits) !== null && _c !== void 0 ? _c : 1);
     const ms = Math.max(0, Math.round(call.durationMs));
     add(`${at}.ms`, ms);
     add(`${at}.t.${latencyBin(ms)}`);
@@ -118,8 +119,11 @@ class UsageAnalytics {
     /**
      * Watch one authenticated call and record it once it ends. Nothing here may
      * break a response: classifier errors cost the detail, not the call.
+     *
+     * `charged`: whether a delivered answer was charged, or how many credits it
+     * cost. `chargedOnAbort`: the same when the caller hung up (default: free).
      */
-    watch(req, res, keyId, isCharged) {
+    watch(req, res, keyId, charged, chargedOnAbort = () => 0) {
         const startedAt = Date.now();
         let endpoint;
         try {
@@ -134,14 +138,16 @@ class UsageAnalytics {
             done = true;
             const now = Date.now();
             let details;
-            let charged = false;
-            if (!aborted) {
+            let credits = 0;
+            if (aborted)
+                credits = chargedOnAbort();
+            else {
                 try {
                     details = (_b = (_a = this.options).details) === null || _b === void 0 ? void 0 : _b.call(_a, req, res);
                 }
                 catch (_e) { /* no details */ }
                 try {
-                    charged = isCharged() || ((_d = (_c = this.options).chargedByApp) === null || _d === void 0 ? void 0 : _d.call(_c, req, res)) === true;
+                    credits = Number(charged()) || Number(((_d = (_c = this.options).chargedByApp) === null || _d === void 0 ? void 0 : _d.call(_c, req, res)) === true);
                 }
                 catch (_f) { /* not charged */ }
             }
@@ -150,7 +156,8 @@ class UsageAnalytics {
                 endpoint: endpoint || exports.OTHER_ENDPOINTS,
                 status: res.statusCode,
                 aborted,
-                charged,
+                charged: credits > 0,
+                credits,
                 durationMs: now - startedAt,
                 details,
             });

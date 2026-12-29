@@ -1,6 +1,17 @@
 import { Document, Schema, model } from "mongoose";
 import type { UsageAccountingRecord } from '../usageAccounting';
 
+/** Credits taken for a call that has not been settled yet (see reservations.ts). */
+export interface OpenReservation {
+  id: string;
+  cost: number;
+  /** The key's `requestCountStart` when they were taken. */
+  windowStart?: Date;
+  expiresAt: Date;
+  /** It expired and its credits went back; `expiresAt` then says until when it is remembered. */
+  returned?: boolean;
+}
+
 export interface IApiKey extends Document {
   key: string;
   role: string;
@@ -11,6 +22,7 @@ export interface IApiKey extends Document {
   requestCountMonth: number;
   requestCountStart?: Date;
   usageAccounting?: UsageAccountingRecord;
+  openReservations?: OpenReservation[];
 
   // Per-key overrides (when set, these take priority over role defaults)
   maxMonthlyUsage?: number | null;      // Overrides role.maxMonthlyUsage
@@ -29,6 +41,7 @@ export const ApiKeySchema = new Schema<IApiKey>({
   requestCountStart: { type: Date },
   // Internal, bounded aggregates. No defaults: opt-out keys stay untouched.
   usageAccounting: { type: Schema.Types.Mixed, select: false },
+  openReservations: { type: Schema.Types.Mixed, select: false },
 
   // Per-key overrides (when set, these take priority over role defaults)
   maxMonthlyUsage: { type: Number, default: null },
@@ -36,13 +49,14 @@ export const ApiKeySchema = new Schema<IApiKey>({
   expiresAt: { type: Date, default: null },
 });
 
-// Explicitly selecting accounting for an internal job must not accidentally
+// Explicitly selecting an internal field for a job must not accidentally
 // expose it when a document is later serialized for an API or dashboard.
-const hideUsageAccounting = (_doc: unknown, value: { usageAccounting?: unknown }) => {
+const hideInternals = (_doc: unknown, value: { usageAccounting?: unknown; openReservations?: unknown }) => {
   delete value.usageAccounting;
+  delete value.openReservations;
   return value;
 };
-ApiKeySchema.set('toJSON', { transform: hideUsageAccounting });
-ApiKeySchema.set('toObject', { transform: hideUsageAccounting });
+ApiKeySchema.set('toJSON', { transform: hideInternals });
+ApiKeySchema.set('toObject', { transform: hideInternals });
 
 export const ApiKeyModel = model<IApiKey>("ApiKey", ApiKeySchema);
