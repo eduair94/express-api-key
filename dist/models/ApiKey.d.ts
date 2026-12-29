@@ -11,7 +11,10 @@ export interface OpenReservation {
     returned?: boolean;
 }
 export interface IApiKey extends Document {
+    /** The key, or `storedKey()` of it where the application stores no readable key (keyring.ts). */
     key: string;
+    /** What may be shown of a key stored that way: "wapi_…9f2c". */
+    keyShown?: string;
     role: string;
     createdAt: Date;
     daysValid: number;
@@ -44,6 +47,15 @@ export declare const ApiKeySchema: Schema<IApiKey, import("mongoose").Model<IApi
         id: string;
     }>> | undefined;
     key?: import("mongoose").SchemaDefinitionProperty<string, IApiKey, Document<unknown, {}, IApiKey, {
+        id: string;
+    }, import("mongoose").DefaultSchemaOptions> & Omit<IApiKey & Required<{
+        _id: import("mongoose").Types.ObjectId;
+    }> & {
+        __v: number;
+    }, "id"> & import("mongoose").HydratedDocumentOverrides<{
+        id: string;
+    }>> | undefined;
+    keyShown?: import("mongoose").SchemaDefinitionProperty<string | undefined, IApiKey, Document<unknown, {}, IApiKey, {
         id: string;
     }, import("mongoose").DefaultSchemaOptions> & Omit<IApiKey & Required<{
         _id: import("mongoose").Types.ObjectId;

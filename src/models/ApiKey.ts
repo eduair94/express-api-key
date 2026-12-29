@@ -13,7 +13,10 @@ export interface OpenReservation {
 }
 
 export interface IApiKey extends Document {
+  /** The key, or `storedKey()` of it where the application stores no readable key (keyring.ts). */
   key: string;
+  /** What may be shown of a key stored that way: "wapi_…9f2c". */
+  keyShown?: string;
   role: string;
   createdAt: Date;
   daysValid: number;
@@ -32,6 +35,7 @@ export interface IApiKey extends Document {
 
 export const ApiKeySchema = new Schema<IApiKey>({
   key: { type: String, required: true, unique: true },
+  keyShown: { type: String },
   role: { type: String, required: true },
   createdAt: { type: Date, default: Date.now },
   daysValid: { type: Number, default: 30 }, // Default to 30 days
