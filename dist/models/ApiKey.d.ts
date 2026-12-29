@@ -1,5 +1,15 @@
 import { Document, Schema } from "mongoose";
 import type { UsageAccountingRecord } from '../usageAccounting';
+/** Credits taken for a call that has not been settled yet (see reservations.ts). */
+export interface OpenReservation {
+    id: string;
+    cost: number;
+    /** The key's `requestCountStart` when they were taken. */
+    windowStart?: Date;
+    expiresAt: Date;
+    /** It expired and its credits went back; `expiresAt` then says until when it is remembered. */
+    returned?: boolean;
+}
 export interface IApiKey extends Document {
     key: string;
     role: string;
@@ -10,6 +20,7 @@ export interface IApiKey extends Document {
     requestCountMonth: number;
     requestCountStart?: Date;
     usageAccounting?: UsageAccountingRecord;
+    openReservations?: OpenReservation[];
     maxMonthlyUsage?: number | null;
     minIntervalSeconds?: number | null;
     expiresAt?: Date | null;
@@ -105,6 +116,15 @@ export declare const ApiKeySchema: Schema<IApiKey, import("mongoose").Model<IApi
         id: string;
     }>> | undefined;
     usageAccounting?: import("mongoose").SchemaDefinitionProperty<UsageAccountingRecord | undefined, IApiKey, Document<unknown, {}, IApiKey, {
+        id: string;
+    }, import("mongoose").DefaultSchemaOptions> & Omit<IApiKey & Required<{
+        _id: import("mongoose").Types.ObjectId;
+    }> & {
+        __v: number;
+    }, "id"> & import("mongoose").HydratedDocumentOverrides<{
+        id: string;
+    }>> | undefined;
+    openReservations?: import("mongoose").SchemaDefinitionProperty<OpenReservation[] | undefined, IApiKey, Document<unknown, {}, IApiKey, {
         id: string;
     }, import("mongoose").DefaultSchemaOptions> & Omit<IApiKey & Required<{
         _id: import("mongoose").Types.ObjectId;

@@ -46,10 +46,23 @@ function accounting(byDay: Record<string, Record<string, number>>) {
   assert.deepStrictEqual(callIncrements({ ...base, status: 200, aborted: true }), {
     [`e.${NUMBER}.n`]: 1, 'h.9': 1, [`e.${NUMBER}.ab`]: 1,
   })
+  // A call may cost several credits, also when the caller hung up on an answer that had started.
+  assert.strictEqual(callIncrements({ ...base, status: 200, credits: 20 })[`e.${NUMBER}.ch`], 20)
+  assert.strictEqual(callIncrements({ ...base, status: 200, credits: 20, aborted: true })[`e.${NUMBER}.ch`], 20)
   // A label that is no field name, or a made-up country, never reaches the database.
   const odd = callIncrements({ ...base, endpoint: 'GET /a.b/$x', status: 200, details: { positive: 1, region: 'x.y' } })
   assert.ok(Object.keys(odd).every((path) => !path.includes('a.b') && !path.includes('x.y')))
   assert.strictEqual(odd['e.Other endpoints.n'], 1)
+}
+
+// ── Calls that cost several credits: credits are not extra calls, and nothing is drawn below zero ──
+{
+  const days: UsageDay[] = [{ day: '2026-12-22', e: { [NUMBER]: { n: 2, ch: 40, ok: 2, ms: 200, t: { '0': 2 } } } }]
+  const priced = summarizeUsage({ days, accounting: accounting({ '2026-12-22': { number: 40 } }) as any, options: OPTIONS, range: 7, now: NOW })
+  assert.deepStrictEqual([priced.calls, priced.charged], [2, 40])
+  const html = renderUsageSection({ summary: priced, forecast: null, dashboardPath: '/d', renewLink: null, minIntervalSeconds: 1 })
+  const heights = [...html.matchAll(/height:(-?[\d.]+)%/g)].map((m) => Number(m[1]))
+  assert.ok(heights.length > 0 && heights.every((h) => h >= 0 && h <= 100), String(heights))
 }
 
 const today: UsageDay = {

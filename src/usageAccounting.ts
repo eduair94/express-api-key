@@ -49,14 +49,18 @@ export function configureUsageAccounting(
   return Object.freeze({ categories, category: options.category })
 }
 
+/** A callback that is async by mistake cannot create an unhandled rejection. */
+export function ignoreRejection(value: unknown): void {
+  if (value && typeof (value as PromiseLike<unknown>).then === 'function') {
+    void Promise.resolve(value).catch(() => {})
+  }
+}
+
 export function usageCategory(config: UsageAccountingConfig, req: Request, res: Response): string {
   try {
     const value = config.category?.(req, res)
     if (typeof value === 'string' && config.categories.includes(value)) return value
-    // A mistaken async classifier cannot create an unhandled rejection.
-    if (value && typeof (value as PromiseLike<unknown>).then === 'function') {
-      void Promise.resolve(value).catch(() => {})
-    }
+    ignoreRejection(value)
   } catch {
     // Never log a request, a returned value or the classifier's exception.
   }
@@ -66,19 +70,23 @@ export function usageCategory(config: UsageAccountingConfig, req: Request, res: 
 const objectOrEmpty = (value: string) => ({
   $cond: [{ $eq: [{ $type: value }, 'object'] }, value, {}],
 })
+// $isNumber needs MongoDB 4.4.
+const isNumber = (value: string) => ({ $in: [{ $type: value }, ['int', 'long', 'double', 'decimal']] })
 const nonNegativeCounter = (value: string) => ({
-  $cond: [{ $and: [{ $isNumber: value }, { $gte: [value, 0] }] }, value, 0],
+  $cond: [{ $and: [isNumber(value), { $gte: [value, 0] }] }, value, 0],
 })
 
 /**
+ * The `usageAccounting` value after charging `credits` to a category.
  * MongoDB 4.2+ expressions only. All increments read the current document,
  * including under concurrent calls; there is no read/modify/write in JS.
  */
-export function usageDebitPipeline(
+export function accountingAfter(
   config: UsageAccountingConfig,
   category: string,
   completedAt: Date,
-): Record<string, unknown>[] {
+  credits: number,
+): Record<string, unknown> {
   const time = completedAt.getTime()
   if (!Number.isFinite(time) || completedAt.getUTCFullYear() < 0 || completedAt.getUTCFullYear() > 9999) {
     throw new Error('Invalid usage accounting date')
@@ -121,7 +129,7 @@ export function usageDebitPipeline(
                   },
                 },
               },
-              name === chosen ? 1 : 0,
+              name === chosen ? credits : 0,
             ],
           },
         })),
@@ -139,6 +147,32 @@ export function usageDebitPipeline(
       },
     },
   }
+  return {
+    version: 1,
+    totalDebitedCredits: { $add: [nonNegativeCounter(`${field}.totalDebitedCredits`), credits] },
+    firstRecordedDay: { $ifNull: [`${field}.firstRecordedDay`, day] },
+    lastRecordedDay: { $max: [{ $ifNull: [`${field}.lastRecordedDay`, day] }, day] },
+    outOfWindowDebits: { $add: [nonNegativeCounter(`${field}.outOfWindowDebits`), { $cond: [newerSlot, credits, 0] }] },
+    daily: {
+      $mergeObjects: [daily, {
+        [slot]: {
+          $cond: [newerSlot, bucket, {
+            day,
+            debitedCredits: { $add: [{ $cond: [sameDay, nonNegativeCounter(`${bucket}.debitedCredits`), 0] }, credits] },
+            categories,
+          }],
+        },
+      }],
+    },
+  }
+}
+
+/** One credit charged when its answer has finished, with its accounting. */
+export function usageDebitPipeline(
+  config: UsageAccountingConfig,
+  category: string,
+  completedAt: Date,
+): Record<string, unknown>[] {
   return [{
     $set: {
       // Match $inc: a missing counter starts at zero; null/non-numeric values
@@ -148,28 +182,11 @@ export function usageDebitPipeline(
           $cond: [
             { $eq: [{ $type: '$requestCountMonth' }, 'missing'] },
             0,
-            { $cond: [{ $isNumber: '$requestCountMonth' }, '$requestCountMonth', 'invalid-counter'] },
+            { $cond: [isNumber('$requestCountMonth'), '$requestCountMonth', 'invalid-counter'] },
           ],
         }, 1],
       },
-      usageAccounting: {
-        version: 1,
-        totalDebitedCredits: { $add: [nonNegativeCounter(`${field}.totalDebitedCredits`), 1] },
-        firstRecordedDay: { $ifNull: [`${field}.firstRecordedDay`, day] },
-        lastRecordedDay: { $max: [{ $ifNull: [`${field}.lastRecordedDay`, day] }, day] },
-        outOfWindowDebits: { $add: [nonNegativeCounter(`${field}.outOfWindowDebits`), { $cond: [newerSlot, 1, 0] }] },
-        daily: {
-          $mergeObjects: [daily, {
-            [slot]: {
-              $cond: [newerSlot, bucket, {
-                day,
-                debitedCredits: { $add: [{ $cond: [sameDay, nonNegativeCounter(`${bucket}.debitedCredits`), 0] }, 1] },
-                categories,
-              }],
-            },
-          }],
-        },
-      },
+      usageAccounting: accountingAfter(config, category, completedAt, 1),
     },
   }]
 }

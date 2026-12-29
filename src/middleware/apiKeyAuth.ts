@@ -22,10 +22,12 @@ import { renderUsageSection } from "../dashboard/usageSection";
 import { forecastUsage, parseUsageRange, summarizeUsage, usageCsv } from "../dashboard/usageSummary";
 import { ApiKeySchema, IApiKey } from "../models/ApiKey";
 import { RoleSchema } from "../models/Role";
-import { configureUsageAccounting, persistUsageDebit, usageCategory, UsageAccountingOptions, UsageAccountingRecord } from '../usageAccounting';
+import { accountingAfter, configureUsageAccounting, persistUsageDebit, usageCategory, UsageAccountingOptions, UsageAccountingRecord } from '../usageAccounting';
 import type { UsageAnalytics } from '../usageAnalytics';
+import { reserveCredits, settleReservation, startReservationSweep } from '../reservations';
 import { mountKeyApi, type Receipt, type ServiceAnswer } from './keyApi';
 import { pace, paceToleranceMs } from './pacing';
+import { configureCharge, type ChargeMode, type ChargeOptions } from './reserveCharge';
 import { portalSecretFrom } from '../panelRequest';
 
 // Minimal fetch declaration for Node 20 global fetch (not in ES2018 lib).
@@ -272,6 +274,15 @@ export interface ApiKeyMiddlewareOptions {
   exposeStatsEndpoint?: boolean;
   statsEndpointPath?: string;
   countOnly200?: boolean; // If true, only count requests with 200 status code (default: true)
+  /**
+   * `reserve` takes the credits of a call before serving it, so calls made at
+   * the same moment never pass the balance (default: `finish`, one credit when
+   * the answer has finished). An answer that is not charged gets them back:
+   * the same rules as `finish`, and never for a 5xx.
+   */
+  chargeMode?: ChargeMode;
+  /** What a call costs in `reserve` mode (default: 1). */
+  charge?: ChargeOptions;
   /** Trusted synchronous response policy. Explicit true skips both quota and debit accounting. */
   usageExempt?: (req: Request, res: Response) => boolean;
   /** Optional internal debit accounting; does not change which responses cost a credit. */
@@ -337,6 +348,16 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
   const usageAccounting = configureUsageAccounting(options.usageAccounting);
   const usageAnalytics = options.usageAnalytics;
   let lastDebitWarningAt = -Infinity;
+  // Fixed labels only: driver errors may contain keys, URLs or payloads.
+  // Bound warning volume during a database outage.
+  const warn = (label: string) => {
+    const warningAt = Date.now();
+    if (warningAt - lastDebitWarningAt < 60_000) return;
+    lastDebitWarningAt = warningAt;
+    console.warn(`[express-api-key] ${label}`);
+  };
+  const reserve = configureCharge(options.chargeMode, options.charge, warn);
+  if (reserve) startReservationSweep(mongoose, ApiKeyModel, Math.min(reserve.holdMs, 60_000));
   const exposeDashboard = options.exposeDashboard ?? false;
   const dashboardPath = options.dashboardPath || "/dashboard";
   const docsUrl = options.docsUrl || "/docs";
@@ -349,7 +370,10 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
   const purchaseHistoryEnabled = (options.purchaseHistoryEnabled ?? true) && !!subscriptionApiBaseUrl;
   const renewUrl = options.renewUrl || "";
 
-  if (renewUrl && !buildRenewUrl(renewUrl, "probe")) {
+  // Where a refused call can buy more. Never with the key: an answer does not repeat it.
+  const topUpUrl = buildRenewUrl(renewUrl, "probe") ? renewUrl : null;
+
+  if (renewUrl && !topUpUrl) {
     console.warn(
       "[express-api-key] renewUrl is not an http(s) URL — the dashboard shows no renewal links.",
     );
@@ -900,7 +924,7 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
       res.setHeader("x-ratelimit-requests-reset", String(resetSecondsHeader));
     }
 
-    if ((keyDoc.requestCountMonth ?? 0) >= monthlyCap) {
+    if (!reserve && (keyDoc.requestCountMonth ?? 0) >= monthlyCap) {
       usageAnalytics?.refuse(keyDoc._id, 'quota');
       return res.status(429).json({ error: "Monthly quota exceeded" });
     }
@@ -920,32 +944,74 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
       let exempt = false;
       if (options.usageExempt) {
         try { exempt = options.usageExempt(req, res) === true; }
-        catch {
-          // A broken optional policy cannot silently grant free usage or expose input.
-          const warningAt = Date.now();
-          if (warningAt - lastDebitWarningAt >= 60_000) {
-            lastDebitWarningAt = warningAt;
-            console.warn('[express-api-key] usage exemption policy failed');
-          }
-        }
+        // A broken optional policy cannot silently grant free usage or expose input.
+        catch { warn('usage exemption policy failed'); }
       }
       charged = !exempt && (countOnly200 ? res.statusCode === 200 : true);
       return charged;
     };
+
+    if (reserve) {
+      const keyId = keyDoc._id;
+      const cost = reserve.costOf(req);
+      if (cost === null) return res.status(500).json({ error: "This request could not be priced" });
+      const close = async (id: string, credits: number, accounting?: Record<string, unknown>) => {
+        if (await settleReservation(ApiKeyModel, { keyId, id, credits, accounting })) return;
+        warn('reservation not settled; its credits go back when it expires');
+      };
+      let reservationId: string | undefined;
+      if (cost > 0) {
+        const taken = await reserveCredits(ApiKeyModel, { keyId, cost, fallbackCap: monthlyCap, holdMs: reserve.holdMs });
+        // The caller left, or something else answered (a timeout), while the
+        // key was being checked: nothing to serve and nothing to charge.
+        if (res.closed || res.headersSent) {
+          if (taken && 'id' in taken) void close(taken.id, 0);
+          if (res.closed || res.writableEnded) return;
+          throw new Error('Something else started the answer');
+        }
+        if (!taken) return res.status(401).json({ error: "Invalid API key" });
+        res.setHeader("x-ratelimit-requests-remaining", String(taken.remaining));
+        if ('refused' in taken) {
+          usageAnalytics?.refuse(keyId, 'quota');
+          return res.status(reserve.refusal.status).json({
+            error: reserve.refusal.error,
+            cost,
+            remaining: taken.remaining,
+            ...(topUpUrl ? { topUpUrl } : {}),
+          });
+        }
+        reservationId = taken.id;
+      }
+
+      // Decided once, when the answer ended. A caller that hangs up pays
+      // nothing before the answer starts, and the answer once it did.
+      let final: number | undefined;
+      const creditsAtEnd = (aborted: boolean): number => final ??=
+        (aborted && !res.headersSent) || res.statusCode >= 500 || !isCharged() ? 0 : reserve.finalCost(req, res, cost);
+      const settle = (aborted: boolean) => {
+        if (!reservationId) return;
+        const id = reservationId;
+        reservationId = undefined;
+        const credits = creditsAtEnd(aborted);
+        const accounting = usageAccounting && credits > 0
+          ? accountingAfter(usageAccounting, usageCategory(usageAccounting, req, res), new Date(), credits)
+          : undefined;
+        void close(id, credits, accounting);
+      };
+      usageAnalytics?.watch(req, res, keyId, () => creditsAtEnd(false), () => creditsAtEnd(true));
+      res.once("finish", () => settle(false));
+      res.once("close", () => settle(true));
+      return next();
+    }
+
     usageAnalytics?.watch(req, res, keyDoc._id, isCharged);
     res.once("finish", () => {
       if (isCharged()) {
         const completedAt = new Date();
         const category = usageAccounting ? usageCategory(usageAccounting, req, res) : 'unknown';
         void persistUsageDebit(ApiKeyModel, apiKey!, usageAccounting, category, completedAt).then((outcome) => {
-          if (outcome === 'confirmed') return;
-          // Fixed labels only: driver errors may contain keys, URLs or payloads.
-          // Bound warning volume during a database outage. Never retry here.
-          const warningAt = Date.now();
-          if (warningAt - lastDebitWarningAt >= 60_000) {
-            lastDebitWarningAt = warningAt;
-            console.warn(`[express-api-key] usage debit ${outcome}; no automatic retry`);
-          }
+          // Never retry here: the debit may have been written.
+          if (outcome !== 'confirmed') warn(`usage debit ${outcome}; no automatic retry`);
         });
       }
     });
@@ -953,7 +1019,18 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
   };
 
   // Return a router that runs the middleware and exposes stats if enabled
-  router.use(apiKeyAuthMiddleware);
+  router.use(!reserve ? apiKeyAuthMiddleware : async (req, res, next) => {
+    // Nothing is served that could not be charged. A credit taken by a write
+    // whose answer was lost goes back when its reservation expires.
+    try {
+      await apiKeyAuthMiddleware(req, res, next);
+    } catch (error) {
+      if (res.closed || res.writableEnded) return; // something else answered meanwhile
+      if (res.headersSent) return next(error); // or only started to: Express ends the connection
+      warn('call not served: the database did not answer');
+      res.status(503).json({ error: "Service temporarily unavailable; retry later" });
+    }
+  });
   return router;
 }
 
