@@ -49,6 +49,9 @@ function accounting(byDay: Record<string, Record<string, number>>) {
   // A call may cost several credits, also when the caller hung up on an answer that had started.
   assert.strictEqual(callIncrements({ ...base, status: 200, credits: 20 })[`e.${NUMBER}.ch`], 20)
   assert.strictEqual(callIncrements({ ...base, status: 200, credits: 20, aborted: true })[`e.${NUMBER}.ch`], 20)
+  // What it cost above one credit is kept apart: it tells credits from charged calls.
+  assert.strictEqual(callIncrements({ ...base, status: 200, credits: 20 })[`e.${NUMBER}.x`], 19)
+  assert.strictEqual(callIncrements({ ...base, status: 200, credits: 20, aborted: true })[`e.${NUMBER}.x`], 19)
   // A label that is no field name, or a made-up country, never reaches the database.
   const odd = callIncrements({ ...base, endpoint: 'GET /a.b/$x', status: 200, details: { positive: 1, region: 'x.y' } })
   assert.ok(Object.keys(odd).every((path) => !path.includes('a.b') && !path.includes('x.y')))
@@ -63,6 +66,42 @@ function accounting(byDay: Record<string, Record<string, number>>) {
   const html = renderUsageSection({ summary: priced, forecast: null, dashboardPath: '/d', renewLink: null, minIntervalSeconds: 1 })
   const heights = [...html.matchAll(/height:(-?[\d.]+)%/g)].map((m) => Number(m[1]))
   assert.ok(heights.length > 0 && heights.every((h) => h >= 0 && h <= 100), String(heights))
+}
+
+// ── Free calls: what was not charged, whatever a charged call cost ──
+{
+  const freeOf = (e: UsageDay['e'], charges?: Record<string, number>) => {
+    const s = summarizeUsage({
+      days: Object.keys(e).length ? [{ day: '2026-12-22', e }] : [],
+      accounting: charges && (accounting({ '2026-12-22': charges }) as any),
+      options: OPTIONS, range: 7, now: NOW,
+    })
+    assert.strictEqual(s.days.reduce((sum, day) => sum + day.free, 0), s.free, 'days add up')
+    assert.strictEqual(s.endpoints.reduce((sum, row) => sum + row.free, 0), s.free, 'endpoints add up')
+    return s.free
+  }
+  // One call of 20 credits and nine free ones.
+  const mixed = { [NUMBER]: { n: 10, ch: 20, x: 19, ok: 10, ms: 100, t: { '0': 10 } } }
+  assert.strictEqual(freeOf(mixed), 9)
+  // An expensive endpoint does not hide the free calls of another.
+  assert.strictEqual(freeOf({ ...mixed, 'GET /plans': { n: 4, ok: 4 } }), 13)
+  // One credit per call, or a day that an older version recorded in part.
+  assert.strictEqual(freeOf({ [NUMBER]: { n: 5, ch: 3, ok: 5 } }), 2)
+  assert.strictEqual(freeOf({ [NUMBER]: { n: 8, ch: 23, x: 19, ok: 8 } }), 4)
+  // A charged call whose caller hung up was not free.
+  assert.strictEqual(freeOf({ [NUMBER]: { n: 1, ch: 20, x: 19, ab: 1 } }), 0)
+  // Known by its charges only, all of it or a part; and a record that does not add up.
+  assert.strictEqual(freeOf({}, { number: 500 }), 0)
+  assert.strictEqual(freeOf({ [NUMBER]: { n: 100, ch: 60, ok: 100 } }, { number: 100 }), 40)
+  assert.strictEqual(freeOf({ [NUMBER]: { n: 2, ch: 40, ok: 2 } }), 0)
+
+  const summary = summarizeUsage({ days: [{ day: '2026-12-22', e: mixed }], range: 7, now: NOW })
+  const html = renderUsageSection({ summary, forecast: null, dashboardPath: '/d', renewLink: null, minIntervalSeconds: 1 })
+  assert.ok(html.includes('9 calls were free'))
+  assert.ok(html.includes('10 calls, 20 charged, 9 free'))
+  // The chart counts calls: one charged under nine free ones, on an axis that ends at 10.
+  const heights = [...html.split('Show the numbers by day')[0].matchAll(/height:([\d.]+)%/g)].map((m) => Number(m[1]))
+  assert.deepStrictEqual(heights.slice(-2).sort((a, b) => a - b), [10, 90])
 }
 
 const today: UsageDay = {

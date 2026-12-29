@@ -190,7 +190,7 @@ app.use(createApiKeyMiddlewareWithConnection(mongoose, {
   not a whole number, it gets a 500 and is not served. If `settle` does, the whole `cost` is charged (with a warning,
   except for `undefined`). Both are synchronous.
 - `usageAccounting` records the final cost, in the update that settles the call. On the usage page "charged" then means
-  credits; its count of free calls is only right while every charged call costs 1.
+  credits, and `free` counts the calls that cost nothing.
 - One more write per call than the default mode. It needs MongoDB 4.2 or later (or what your driver asks for), and creates a sparse index on
   `openReservations.expiresAt`. Code that changes `requestCountMonth` on its own does not see the reservations.
 
@@ -267,11 +267,12 @@ times a minute; a key that was stopped or does not exist gets a 401:
     "days": 30,
     "requests": 1,
     "charged": 1,
+    "free": 0,
     "recorded_since": null,
     "charged_only_before": null,
-    "by_day": [{ "day": "2026-12-27", "requests": 1, "charged": 1 }],
+    "by_day": [{ "day": "2026-12-27", "requests": 1, "charged": 1, "free": 0 }],
     "by_endpoint": [
-      { "endpoint": "GET /item/{id}", "requests": 1, "charged": 1, "nothing_found": 0, "invalid": 0, "failed": 0, "average_ms": 120 }
+      { "endpoint": "GET /item/{id}", "requests": 1, "charged": 1, "free": 0, "nothing_found": 0, "invalid": 0, "failed": 0, "average_ms": 120 }
     ],
     "refused": { "too_fast": 0, "used_up": 0, "ended": 0 }
   },

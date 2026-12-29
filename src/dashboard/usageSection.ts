@@ -142,7 +142,7 @@ function tiles({ summary: s, forecast, labels }: UsageSectionInput): Tile[] {
       label: 'Requests charged',
       value: formatCount(s.charged),
       notes: [
-        s.calls > s.charged ? `${formatCount(s.calls - s.charged)} calls were free` : '',
+        s.free ? `${formatCount(s.free)} calls were free` : '',
         delta(s.charged, s.previousCharged, s.range),
       ],
     },
@@ -159,9 +159,8 @@ function tiles({ summary: s, forecast, labels }: UsageSectionInput): Tile[] {
 }
 
 function tooltip(point: UsageDayPoint): string {
-  const free = point.calls - point.charged
   return `${shortDate(point.day)}: ${formatCount(point.calls)} calls, ${formatCount(point.charged)} charged${
-    free > 0 ? `, ${formatCount(free)} free` : ''
+    point.free ? `, ${formatCount(point.free)} free` : ''
   }`
 }
 
@@ -215,15 +214,13 @@ const LEGEND = [
   .join('')
 
 function dailyChart(s: UsageSummary): string {
-  const free = s.calls > s.charged
   const peak = s.days.reduce((best, day) => (day.calls > best.calls ? day : best), s.days[0])
   const chart = columnChart({
     bars: s.days.map((point) => ({
       tip: tooltip(point),
       parts: [
-        { value: point.charged, color: CHARGED },
-        // Fewer calls than credits: calls that cost more than one.
-        { value: Math.max(0, point.calls - point.charged), color: FREE },
+        { value: point.calls - point.free, color: CHARGED },
+        { value: point.free, color: FREE },
       ],
     })),
     ariaLabel: `Calls per day over the last ${s.range} days. Busiest day: ${tooltip(peak)}.`,
@@ -233,7 +230,7 @@ function dailyChart(s: UsageSummary): string {
   return `<div class="mt-6">
       <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 mb-3">
         <h4 class="font-semibold">Calls per day</h4>
-        <div class="flex gap-4 text-sm ${MUTED}">${free ? LEGEND : ''}</div>
+        <div class="flex gap-4 text-sm ${MUTED}">${s.free ? LEGEND : ''}</div>
       </div>
       ${chart}
       <details class="mt-3 text-sm">

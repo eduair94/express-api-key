@@ -43,13 +43,17 @@ export function parseUsageRange(raw: unknown): UsageRange {
 export interface UsageDayPoint {
   day: string
   calls: number
+  /** Credits: more than `calls` when a call costs several. */
   charged: number
+  /** Calls that cost nothing. */
+  free: number
 }
 
 export interface EndpointRow {
   endpoint: string
   calls: number
   charged: number
+  free: number
   /** False when only charges are known: the outcomes below are then unknown. */
   detailed: boolean
   notFound: number
@@ -96,6 +100,8 @@ export interface UsageSummary {
   days: UsageDayPoint[]
   calls: number
   charged: number
+  /** Calls that cost nothing; the ones before `chargedOnlyBefore` are unknown. */
+  free: number
   /** The period before this one, when it was recorded in full. */
   previousCalls: number | null
   previousCharged: number | null
@@ -146,6 +152,8 @@ function accountingByDay(record: SummaryInput['accounting']): Map<string, Accoun
 const sumEndpoints = (day: UsageDay | undefined, field: 'n' | 'ch'): number =>
   Object.values(day?.e ?? {}).reduce((sum, row) => sum + n(row[field]), 0)
 
+const freeCalls = (row: Partial<EndpointCounters>): number => Math.max(0, n(row.n) - (n(row.ch) - n(row.x)))
+
 interface RowTotals extends Omit<EndpointRow, 'avgMs' | 'endpoint'> {
   ms: number
   timed: number
@@ -181,14 +189,15 @@ export function summarizeUsage(input: SummaryInput): UsageSummary {
   const points: UsageDayPoint[] = []
   for (let ago = range - 1; ago >= 0; ago--) {
     const day = dayAt(ago)
-    points.push({ day, charged: chargedOn(day), calls: callsOn(day) })
+    const free = Object.values(recorded.get(day)?.e ?? {}).reduce((sum, entry) => sum + freeCalls(entry), 0)
+    points.push({ day, charged: chargedOn(day), calls: callsOn(day), free })
   }
 
   const rows = new Map<string, RowTotals>()
   const row = (endpoint: string): RowTotals => {
     let entry = rows.get(endpoint)
     if (!entry) {
-      entry = { calls: 0, detailed: false, charged: 0, notFound: 0, badRequests: 0, failed: 0, ms: 0, timed: 0 }
+      entry = { calls: 0, detailed: false, charged: 0, free: 0, notFound: 0, badRequests: 0, failed: 0, ms: 0, timed: 0 }
       rows.set(endpoint, entry)
     }
     return entry
@@ -201,6 +210,7 @@ export function summarizeUsage(input: SummaryInput): UsageSummary {
     days: points,
     calls: points.reduce((sum, p) => sum + p.calls, 0),
     charged: points.reduce((sum, p) => sum + p.charged, 0),
+    free: points.reduce((sum, p) => sum + p.free, 0),
     previousCalls: null,
     previousCharged: null,
     endpoints: [],
@@ -230,6 +240,7 @@ export function summarizeUsage(input: SummaryInput): UsageSummary {
       entry.calls += n(c.n)
       entry.detailed = true
       entry.charged += n(c.ch)
+      entry.free += freeCalls(c)
       entry.notFound += n(c.nf)
       entry.badRequests += n(c.bad)
       entry.failed += n(c.err)

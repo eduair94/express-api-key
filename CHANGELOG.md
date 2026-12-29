@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.17.0] - 2026-12-29
+### Added
+- `free` in the usage of a key (in total, by day and by endpoint; on the page, in the JSON and at `usagePath`): the
+  calls that cost nothing.
+
+### Fixed
+- The usage page works out its free calls from the calls that were charged, not from their credits, so the count is
+  right when a call costs several.
+
 ## [1.16.0] - 2026-12-29
 ### Added
 - With `keyring`, `GET <dashboardPath>/api/key` answers `accessKeys: true`, so a panel knows that it can offer them.

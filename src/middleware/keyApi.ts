@@ -140,14 +140,16 @@ function publicUsage(facts: Facts, records: UsageRecords | null, days: unknown, 
       days: range,
       requests: summary.calls,
       charged: summary.charged,
+      free: summary.free,
       // Zeros before these days are unknown, not nothing.
       recorded_since: summary.recordedSince,
       charged_only_before: summary.chargedOnlyBefore,
-      by_day: summary.days.map(({ day, calls, charged }) => ({ day, requests: calls, charged })),
+      by_day: summary.days.map(({ day, calls, charged, free }) => ({ day, requests: calls, charged, free })),
       by_endpoint: summary.endpoints.map((row) => ({
         endpoint: row.endpoint,
         requests: row.calls,
         charged: row.charged,
+        free: row.free,
         // Unknown where only the charges were recorded.
         nothing_found: row.detailed ? row.notFound : null,
         invalid: row.detailed ? row.badRequests : null,
