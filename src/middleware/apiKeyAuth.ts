@@ -969,7 +969,8 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
       // The application may answer with this document. Whoever holds an access key
       // must not get the main one from it. Not marked as a change: a `save()` of the
       // application leaves the stored key as it is.
-      keyDoc.key = keyDoc.keyShown || shownKey(stored);
+      // `overwriteImmutable`: an application may have registered this model with its own schema.
+      keyDoc.set("key", keyDoc.keyShown || shownKey(stored), { overwriteImmutable: true } as any);
       keyDoc.unmarkModified("key");
     }
     (req as any).apiKeyDoc = keyDoc;
@@ -1108,6 +1109,8 @@ export interface RenewalOptions {
  */
 export function createRenewalFunction(mongoose: Mongoose, { keyring }: Pick<ApiKeyMiddlewareOptions, 'keyring'> = {}) {
   const ApiKeyModel = getOrCreateModel<IApiKey>(mongoose, "ApiKey", ApiKeySchema);
+  // Its options are checked here, not at the first payment.
+  const hashed = !!keyring && new Keyring(mongoose, ApiKeyModel, keyring).hashed;
 
   return async function renewApiKey(key: string, options: RenewalOptions) {
     if (!options.additionalRequests || options.additionalRequests <= 0) {
@@ -1128,7 +1131,7 @@ export function createRenewalFunction(mongoose: Mongoose, { keyring }: Pick<ApiK
     // Pipeline computes the effective current expiry, decides if the key is
     // expired, then sets the new expiry/quota in a single document operation.
     const updated = await ApiKeyModel.findOneAndUpdate(
-      { key: keyring?.mainKeys === 'hashed' ? storedKey(keyring.secret, key) : key },
+      { key: hashed ? storedKey(keyring!.secret, key) : key },
       [
         {
           $set: {

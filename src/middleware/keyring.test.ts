@@ -27,8 +27,9 @@ async function main() {
   const open: Array<{ disconnect(): Promise<unknown> }> = []
 
   /** One application with a database of its own. */
-  async function serve(dbName: string, options: ApiKeyMiddlewareOptions, analytics = false) {
+  async function serve(dbName: string, options: ApiKeyMiddlewareOptions, analytics = false, ownModel?: (connection: any) => void) {
     const connection = new mongoose.Mongoose()
+    ownModel?.(connection)
     open.push(connection)
     await connection.connect(mongo.getUri(), { dbName })
     const app = express()
@@ -228,6 +229,21 @@ async function main() {
         const kept = JSON.stringify(await db.collection(name).find({}).toArray())
         assert.ok(!kept.includes(MAIN) && !kept.includes(made.key), `${name} keeps a readable key`)
       }
+    }
+
+    { // An application with a model of its own, whose key cannot be changed.
+      const own = await serve('own_model', { keyring }, false, (connection) => {
+        const schema = new connection.Schema({ key: { type: String, immutable: true } }, { strict: false })
+        connection.model('ApiKey', schema)
+      })
+      const id = await own.make('syn_immutable')
+      const { key } = await own.access('syn_immutable')
+      const echo = await own.call('/echo', key).expect(200)
+      assert.equal(echo.body.apiKey.key, 'syn_…able')
+      await sleep(5)
+      await own.call('/save', key).expect(200)
+      assert.equal((await own.model.collection.findOne({ _id: id }))!.key, 'syn_immutable')
+      assert.throws(() => createRenewalFunction(own.connection as any, { keyring: { ...keyring, secret: '' } }), /keyring.secret/)
     }
 
     { // Without the option nothing is there and nothing changes.

@@ -307,7 +307,9 @@ createApiKeyMiddlewareWithConnection(mongoose, {
 - An access key makes calls and reads `usagePath`. The panel and the stats endpoint answer it with `403` and
   `code: "ACCESS_KEY"`: it cannot see payments, stop the renewal or make more keys.
 - In your routes, `req.accessKeyId` is set when an access key made the call, and `req.apiKeyDoc.key` is then only what
-  may be shown of the main key. Refuse those calls in account pages of your own.
+  may be shown of the main key (with `mainKeys: "hashed"`, on every call). Find the document by `_id`, not by `key`, and
+  never write it back whole with an update: that would store the shown text. `save()` is safe. Refuse access keys in
+  account pages of your own.
 - With `keyring`, a key whose document has `active: false` gets a `401`, and so do all of its access keys.
 - Access keys are stored as a keyed hash in the collection `access_keys`. Whoever reads the database cannot use them.
 - `accessPrefix` is 1 to 12 letters, and must not be the beginning (up to the `_`) of the keys you sell.

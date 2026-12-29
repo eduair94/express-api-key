@@ -741,7 +741,8 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
             // The application may answer with this document. Whoever holds an access key
             // must not get the main one from it. Not marked as a change: a `save()` of the
             // application leaves the stored key as it is.
-            keyDoc.key = keyDoc.keyShown || (0, panelRequest_1.shownKey)(stored);
+            // `overwriteImmutable`: an application may have registered this model with its own schema.
+            keyDoc.set("key", keyDoc.keyShown || (0, panelRequest_1.shownKey)(stored), { overwriteImmutable: true });
             keyDoc.unmarkModified("key");
         }
         req.apiKeyDoc = keyDoc;
@@ -876,6 +877,8 @@ function createApiKeyMiddlewareWithConnection(mongoose, options = {}) {
  */
 function createRenewalFunction(mongoose, { keyring } = {}) {
     const ApiKeyModel = getOrCreateModel(mongoose, "ApiKey", ApiKey_1.ApiKeySchema);
+    // Its options are checked here, not at the first payment.
+    const hashed = !!keyring && new keyring_1.Keyring(mongoose, ApiKeyModel, keyring).hashed;
     return async function renewApiKey(key, options) {
         var _a;
         if (!options.additionalRequests || options.additionalRequests <= 0) {
@@ -893,7 +896,7 @@ function createRenewalFunction(mongoose, { keyring } = {}) {
         // two concurrent renewals (e.g. payment webhook retries) target the same key.
         // Pipeline computes the effective current expiry, decides if the key is
         // expired, then sets the new expiry/quota in a single document operation.
-        const updated = await ApiKeyModel.findOneAndUpdate({ key: (keyring === null || keyring === void 0 ? void 0 : keyring.mainKeys) === 'hashed' ? (0, keyring_1.storedKey)(keyring.secret, key) : key }, [
+        const updated = await ApiKeyModel.findOneAndUpdate({ key: hashed ? (0, keyring_1.storedKey)(keyring.secret, key) : key }, [
             {
                 $set: {
                     // Effective current expiry: explicit expiresAt > daysValid calc > now
