@@ -106,8 +106,10 @@ export interface RenewalOptions {
  *   additionalDays: 30,
  * });
  * ```
+ *
+ * With `keyring.mainKeys: 'hashed'`, pass the same `keyring`: `createRenewalFunction(mongoose, { keyring })`.
  */
-export declare function createRenewalFunction(mongoose: Mongoose): (key: string, options: RenewalOptions) => Promise<(import("mongoose").Document<unknown, {}, Omit<IApiKey, "usageAccounting">, {}, import("mongoose").DefaultSchemaOptions> & Omit<IApiKey, "usageAccounting"> & Required<{
+export declare function createRenewalFunction(mongoose: Mongoose, { keyring }?: Pick<ApiKeyMiddlewareOptions, 'keyring'>): (key: string, options: RenewalOptions) => Promise<(import("mongoose").Document<unknown, {}, Omit<IApiKey, "usageAccounting">, {}, import("mongoose").DefaultSchemaOptions> & Omit<IApiKey, "usageAccounting"> & Required<{
     _id: import("mongoose").Types.ObjectId;
 }> & {
     __v: number;

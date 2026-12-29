@@ -208,6 +208,9 @@ function purchasesOf(answer: ServiceAnswer, receipts: boolean) {
     : null;
 }
 
+/** What an access key hears where only the main key may ask. */
+export const ACCESS_KEY_REFUSED = { error: "This key can only make calls", code: "ACCESS_KEY" };
+
 export function mountKeyApi(router: Router, options: KeyApiOptions): void {
   const { base, usagePath, panelUrl, headerName, findKey, keyring, roles, portalSecret, usage, purchases, receipt, renewal } = options;
   /** Null when they cannot be read now: the holder is told so, and sees the rest. */
@@ -247,7 +250,7 @@ export function mountKeyApi(router: Router, options: KeyApiOptions): void {
           return res.status(401).json({ error: typed ? "Invalid API key" : "API key missing" });
         }
         const { key, accessId } = found;
-        if (accessId && !forPrograms) return res.status(403).json({ error: "This key can only make calls", code: "ACCESS_KEY" });
+        if (accessId && !forPrograms) return res.status(403).json(ACCESS_KEY_REFUSED);
         if (forPrograms && key.get("active") === false) return res.status(401).json({ error: "Invalid API key" });
         if (allowance.asked.tooMany(String(key._id))) {
           res.setHeader("Retry-After", "60");

@@ -7,7 +7,7 @@ import type { ApiKeyMiddlewareOptions } from './apiKeyAuth'
 
 const mongoose: typeof import('mongoose') = require(process.argv.includes('--mongoose8') ? 'mongoose8' : 'mongoose')
 if (process.argv.includes('--mongoose8')) require.cache[require.resolve('mongoose')] = require.cache[require.resolve('mongoose8')]
-const { createApiKeyMiddlewareWithConnection } = require('./apiKeyAuth') as typeof import('./apiKeyAuth')
+const { createApiKeyMiddlewareWithConnection, createRenewalFunction } = require('./apiKeyAuth') as typeof import('./apiKeyAuth')
 const { createUsageAnalytics } = require('../usageAnalytics') as typeof import('../usageAnalytics')
 const { storedKey } = require('../keyring') as typeof import('../keyring')
 
@@ -39,6 +39,9 @@ async function main() {
       ...options,
     }))
     app.get('/ok', (_req, res) => void res.json({ ok: true }))
+    // As the quick start does: the document of the key goes out in an answer, or is saved.
+    app.get('/echo', (req: any, res) => void res.json({ apiKey: req.apiKeyDoc, accessKeyId: req.accessKeyId ?? null }))
+    app.get('/save', async (req: any, res) => { req.apiKeyDoc.lastUsedAt = new Date(0); await req.apiKeyDoc.save(); res.json({}) })
     app.get('/held', async (_req, res) => { await new Promise<void>((done) => { release = done }); res.json({ ok: true }) })
     const model = connection.models.ApiKey
     await model.init()
@@ -132,11 +135,25 @@ async function main() {
       }
       const usage = await site.call('/usage', key).expect(200)
       assert.ok(!usage.text.includes('syn_limited') && !usage.text.includes(key))
-      const stats = await site.call('/api-key-stats', key).expect(200)
-      assert.ok(!stats.text.includes('syn_limited') && !stats.text.includes(key))
+      assert.equal((await site.call('/api-key-stats', key).expect(403)).body.code, 'ACCESS_KEY')
+      const own = await site.call('/api-key-stats', 'syn_limited').expect(200)
+      assert.ok(!own.text.includes('syn_limited'))
       // The login page knows main keys only.
       await request(site.app).post('/dashboard/login').type('form').send({ apiKey: key }).expect(401)
       assert.equal(await site.used(id), 0)
+
+      // Nor does it learn the main key from an application that answers with the document of the key.
+      const echo = await site.call('/echo', key).expect(200)
+      assert.ok(!echo.text.includes('syn_limited'))
+      assert.equal(echo.body.apiKey.key, 'syn_…ited')
+      assert.equal(echo.body.accessKeyId, accessId)
+      await sleep(5)
+      const main = await site.call('/echo', 'syn_limited').expect(200)
+      assert.deepEqual([main.body.apiKey.key, main.body.accessKeyId], ['syn_limited', null])
+      await sleep(5)
+      await site.call('/save', key).expect(200)
+      assert.equal((await site.model.collection.findOne({ _id: id }))!.key, 'syn_limited', 'saving it keeps the key')
+      assert.equal((await site.model.collection.findOne({ _id: id }))!.lastUsedAt.getTime(), 0)
     }
 
     { // A key that is stopped stops all of its own; a call under way is finished and charged.
@@ -155,6 +172,7 @@ async function main() {
       await site.call('/ok', 'syn_stopped').expect(401)
       await site.call('/ok', again.key).expect(401)
       await site.call('/usage', again.key).expect(401)
+      await site.call('/api-key-stats', 'syn_stopped').expect(401)
       await site.panel('post', '/access-keys', 'syn_stopped', {}).expect(409)
       // Its holder still reads what it was, and can end what is left.
       await site.panel('get', '/key', 'syn_stopped').expect(200)
@@ -184,6 +202,9 @@ async function main() {
       assert.equal(seen.body.key.shown, 'syn_…ab12')
       const stats = await hashed.call('/api-key-stats', MAIN).expect(200)
       assert.equal(stats.body.key, 'syn_…ab12')
+      assert.equal((await hashed.call('/echo', MAIN).expect(200)).body.apiKey.key, 'syn_…ab12')
+      const renewed = await createRenewalFunction(hashed.connection as any, { keyring: { ...keyring, mainKeys: 'hashed' } })(MAIN, { additionalRequests: 5 })
+      assert.equal(renewed?.maxMonthlyUsage, 15)
 
       // What a stolen database holds opens nothing.
       const stolen = [storedKey(SECRET, MAIN), storedKey(SECRET, made.key)]
@@ -215,6 +236,8 @@ async function main() {
       await before.call('/ok', 'syn_main').expect(200)
       await before.panel('get', '/access-keys', 'syn_main').expect((res) => assert.notEqual(res.body.limit, 10))
       assert.equal((await before.call('/api-key-stats', 'syn_main')).body.key, 'syn_main')
+      assert.equal((await before.call('/echo', 'syn_main')).body.apiKey.key, 'syn_main')
+      await request(before.app).options('/dashboard/login').expect(401)
       const names = (await before.connection.connection.db!.listCollections().toArray()).map(({ name }) => name)
       assert.ok(!names.includes('access_keys'))
     }

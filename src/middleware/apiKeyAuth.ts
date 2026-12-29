@@ -20,13 +20,13 @@ import { parsePurchaseHistory, RECEIPT_ID, renderPurchaseHistory } from "../dash
 import { parseSubscriptionStatus, renderSubscriptionPanel } from "../dashboard/subscriptionPanel";
 import { renderUsageSection } from "../dashboard/usageSection";
 import { forecastUsage, parseUsageRange, summarizeUsage, usageCsv } from "../dashboard/usageSummary";
-import { Keyring, type FoundKey, type KeyringOptions } from '../keyring';
+import { Keyring, storedKey, type FoundKey, type KeyringOptions } from '../keyring';
 import { ApiKeySchema, IApiKey } from "../models/ApiKey";
 import { RoleSchema } from "../models/Role";
 import { accountingAfter, configureUsageAccounting, persistUsageDebit, usageCategory, UsageAccountingOptions, UsageAccountingRecord } from '../usageAccounting';
 import type { UsageAnalytics } from '../usageAnalytics';
 import { reserveCredits, settleReservation, startReservationSweep } from '../reservations';
-import { mountKeyApi, type Receipt, type ServiceAnswer } from './keyApi';
+import { ACCESS_KEY_REFUSED, mountKeyApi, type Receipt, type ServiceAnswer } from './keyApi';
 import { pace, paceToleranceMs } from './pacing';
 import { configureCharge, type ChargeMode, type ChargeOptions } from './reserveCharge';
 import { portalSecretFrom, shownKey } from '../panelRequest';
@@ -422,8 +422,11 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
   if (exposeStats) {
     router.get(statsPath, async (req: Request, res: Response) => {
       const apiKey = req.header(headerName);
+      const sent = keyring && await keyring.find(apiKey ?? "");
+      if (sent?.accessId) return res.status(403).json(ACCESS_KEY_REFUSED);
+      if (sent?.key.get("active") === false) return res.status(401).json({ error: "Invalid API key" });
       const apiKeyDoc = keyring
-        ? (await keyring.find(apiKey ?? ""))?.key ?? null
+        ? sent?.key ?? null
         : await ApiKeyModel.findOne({ key: apiKey }).select('-usageAccounting');
       const roleInfo = apiKeyDoc ? await RoleModel.findOne({ name: apiKeyDoc.role }) : null;
 
@@ -512,9 +515,8 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
     };
 
     // The pages keep the key that was typed in a session. An application that
-    // stores no readable key does not offer them, only the JSON of its panel.
-    const pages = Router();
-    if (!keyring?.hashed) router.use(pages);
+    // stores no readable key does not mount them, only the JSON of its panel.
+    const pages = keyring?.hashed ? Router() : router;
 
     // The stylesheet every dashboard page links to.
     pages.get(`${dashboardPath}/css`, (_req: Request, res: Response) => sendDashboardCss(res));
@@ -963,7 +965,16 @@ export function createApiKeyMiddlewareWithConnection(mongoose: Mongoose, options
     // Endpoint authorization can be handled by route-level middleware (see allowRoles)
 
     // Attach key info to request for downstream use
+    if (found?.accessId || keyring?.hashed) {
+      // The application may answer with this document. Whoever holds an access key
+      // must not get the main one from it. Not marked as a change: a `save()` of the
+      // application leaves the stored key as it is.
+      keyDoc.key = keyDoc.keyShown || shownKey(stored);
+      keyDoc.unmarkModified("key");
+    }
     (req as any).apiKeyDoc = keyDoc;
+    // For an application with account pages of its own: they are for the main key only.
+    if (found?.accessId) (req as any).accessKeyId = String(found.accessId);
 
     // The response status decides billing exactly as before. Accounting, when
     // enabled, is part of that same atomic write, never a second operation.
@@ -1092,8 +1103,10 @@ export interface RenewalOptions {
  *   additionalDays: 30,
  * });
  * ```
+ *
+ * With `keyring.mainKeys: 'hashed'`, pass the same `keyring`: `createRenewalFunction(mongoose, { keyring })`.
  */
-export function createRenewalFunction(mongoose: Mongoose) {
+export function createRenewalFunction(mongoose: Mongoose, { keyring }: Pick<ApiKeyMiddlewareOptions, 'keyring'> = {}) {
   const ApiKeyModel = getOrCreateModel<IApiKey>(mongoose, "ApiKey", ApiKeySchema);
 
   return async function renewApiKey(key: string, options: RenewalOptions) {
@@ -1115,7 +1128,7 @@ export function createRenewalFunction(mongoose: Mongoose) {
     // Pipeline computes the effective current expiry, decides if the key is
     // expired, then sets the new expiry/quota in a single document operation.
     const updated = await ApiKeyModel.findOneAndUpdate(
-      { key },
+      { key: keyring?.mainKeys === 'hashed' ? storedKey(keyring.secret, key) : key },
       [
         {
           $set: {

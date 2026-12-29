@@ -35,5 +35,10 @@ export interface KeyApiOptions {
         cancel: (apiKey: string) => Promise<ServiceAnswer>;
     };
 }
+/** What an access key hears where only the main key may ask. */
+export declare const ACCESS_KEY_REFUSED: {
+    error: string;
+    code: string;
+};
 export declare function mountKeyApi(router: Router, options: KeyApiOptions): void;
 export {};

@@ -13,7 +13,7 @@ export interface KeyringOptions {
      */
     mainKeys?: 'plain' | 'hashed';
 }
-/** The form a hashed key has in the database. Sent as a key, it is an unknown one. */
+/** The form a hashed key has in the database. Sent as a key where `keyring` is on, it is an unknown one. */
 export declare const storedKey: (secret: string, key: string) => string;
 export interface FoundKey {
     key: IApiKey;

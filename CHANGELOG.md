@@ -8,6 +8,8 @@ All notable changes to this project will be documented in this file.
   `<dashboardPath>/api/access-keys`. They only make calls and read `usagePath`, and are stored as a hash.
 - `keyring.mainKeys: 'hashed'`: the keys that are sold are not readable in the database either. The HTML dashboard is
   not served in this mode.
+- `req.accessKeyId`: the access key that made the call. `req.apiKeyDoc` then never holds the main key.
+- `createRenewalFunction(mongoose, { keyring })`, for hashed keys.
 - `storedKey`, `shownKey` and `MAX_ACCESS_KEYS` are exported; `keyShown` in the key model.
 
 ### Changed

@@ -32,9 +32,11 @@ export interface KeyringOptions {
   mainKeys?: 'plain' | 'hashed'
 }
 
-/** The form a hashed key has in the database. Sent as a key, it is an unknown one. */
+const STORED = 'hk1_'
+
+/** The form a hashed key has in the database. Sent as a key where `keyring` is on, it is an unknown one. */
 export const storedKey = (secret: string, key: string): string =>
-  `hk1_${createHmac('sha256', secret).update(key).digest('hex')}`
+  `${STORED}${createHmac('sha256', secret).update(key).digest('hex')}`
 
 export interface FoundKey {
   key: IApiKey
@@ -80,8 +82,8 @@ export class Keyring {
   constructor(private readonly mongoose: Mongoose, private readonly keys: Model<IApiKey>, options: KeyringOptions) {
     const { secret, accessPrefix, mainKeys = 'plain' } = options
     if (typeof secret !== 'string' || secret.length < 32) throw new Error('keyring.secret needs at least 32 characters')
-    if (!/^[A-Za-z][A-Za-z0-9]{0,11}$/.test(accessPrefix) || accessPrefix === 'hk1') {
-      throw new Error('keyring.accessPrefix must be 1 to 12 letters or digits')
+    if (typeof accessPrefix !== 'string' || !/^[A-Za-z]{1,12}$/.test(accessPrefix)) {
+      throw new Error('keyring.accessPrefix must be 1 to 12 letters')
     }
     if (mainKeys !== 'plain' && mainKeys !== 'hashed') throw new Error("keyring.mainKeys must be 'plain' or 'hashed'")
     this.secret = secret
@@ -95,7 +97,7 @@ export class Keyring {
 
   /** The key a caller sent, or null when it is unknown, revoked or stopped. */
   async find(sent: string): Promise<FoundKey | null> {
-    if (typeof sent !== 'string' || !sent || sent.length > MAX_KEY_LENGTH) return null
+    if (typeof sent !== 'string' || !sent || sent.length > MAX_KEY_LENGTH || sent.startsWith(STORED)) return null
     if (sent.startsWith(this.prefix)) {
       const access: AccessKeyRecord | null = await this.records.findOne({
         keyHash: storedKey(this.secret, sent), revokedAt: { $exists: false },

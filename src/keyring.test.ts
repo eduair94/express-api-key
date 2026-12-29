@@ -25,7 +25,7 @@ async function main() {
 
     { // Options that cannot be safe stop the service at start-up.
       const make = (extra: object) => () => new Keyring(connection as any, model, { secret: SECRET, accessPrefix: 'syna', ...extra } as any)
-      for (const bad of [{ secret: 'short' }, { secret: undefined }, { accessPrefix: '' }, { accessPrefix: 'a_b' }, { accessPrefix: 'hk1' }, { mainKeys: 'x' }]) {
+      for (const bad of [{ secret: 'short' }, { secret: undefined }, { accessPrefix: '' }, { accessPrefix: 'a_b' }, { accessPrefix: 'hk1' }, { accessPrefix: undefined }, { accessPrefix: null }, { mainKeys: 'x' }]) {
         assert.throws(make(bad), /keyring/)
       }
     }
@@ -34,6 +34,9 @@ async function main() {
       const id = await own(storedKey(SECRET, 'syn_main'))
       assert.equal(String((await hashed.find('syn_main'))!.key._id), String(id))
       assert.equal(await hashed.find(storedKey(SECRET, 'syn_main')), null)
+      assert.equal(await plain.find(storedKey(SECRET, 'syn_main')), null, 'nor in a process that keeps readable keys')
+      // Written by the application that creates the keys, with the same formula: a change here loses them all.
+      assert.equal(storedKey(SECRET, 'syn_main'), 'hk1_c65002f3b4faa0cd1178e7d2dd4bac528fe536c61f15cf055e72c74eaf72d864')
       assert.notEqual(storedKey(SECRET, 'syn_main'), storedKey(`${SECRET}x`, 'syn_main'))
       const plainId = await own('syn_plain')
       assert.equal(String((await plain.find('syn_plain'))!.key._id), String(plainId))

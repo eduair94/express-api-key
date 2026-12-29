@@ -304,16 +304,20 @@ createApiKeyMiddlewareWithConnection(mongoose, {
 | `POST <dashboardPath>/api/access-keys` with `{ "label": "Claude" }` | `201` with the same fields and `key`, **this once**; `409` when there are 10, or the main key was stopped |
 | `DELETE <dashboardPath>/api/access-keys/<id>` | Stops it from the next call on; `404` when this key has no such one |
 
-- An access key makes calls and reads `usagePath`. The panel answers it with `403` and `code: "ACCESS_KEY"`: it
-  cannot see payments, stop the renewal or make more keys.
+- An access key makes calls and reads `usagePath`. The panel and the stats endpoint answer it with `403` and
+  `code: "ACCESS_KEY"`: it cannot see payments, stop the renewal or make more keys.
+- In your routes, `req.accessKeyId` is set when an access key made the call, and `req.apiKeyDoc.key` is then only what
+  may be shown of the main key. Refuse those calls in account pages of your own.
 - With `keyring`, a key whose document has `active: false` gets a `401`, and so do all of its access keys.
 - Access keys are stored as a keyed hash in the collection `access_keys`. Whoever reads the database cannot use them.
-- `accessPrefix` must not be the beginning (up to the `_`) of the keys you sell.
+- `accessPrefix` is 1 to 12 letters, and must not be the beginning (up to the `_`) of the keys you sell.
 - Keep the secret outside the database. If it changes, every hashed key stops working.
 
 `mainKeys: "hashed"` does the same for the keys you sell: `key` holds `storedKey(secret, key)` and `keyShown` what may
-be shown of it (`shownKey(key)`). Both functions are exported, for the code that creates the keys; the CLI and the
-Discord bot store them as they are. It is meant for a new service: the readable keys of an existing one stop working
+be shown of it (`shownKey(key)`). Both functions are exported, for the code that creates the keys. Do not create them
+with the CLI or the Discord bot: they write readable keys, which this mode does not accept. Renew with
+`createRenewalFunction(mongoose, { keyring })`. Every process on that database needs the same `keyring`: one without
+it takes the stored text for a key. It is meant for a new service: the readable keys of an existing one stop working
 until each document is rewritten. The HTML dashboard is not served in this mode, because its session keeps the key
 that was typed; use the JSON of section 6.
 

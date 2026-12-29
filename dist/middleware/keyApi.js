@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.ACCESS_KEY_REFUSED = void 0;
 exports.mountKeyApi = mountKeyApi;
 const keyring_1 = require("../keyring");
 const purchaseHistory_1 = require("../dashboard/purchaseHistory");
@@ -163,6 +164,8 @@ function purchasesOf(answer, receipts) {
         }))
         : null;
 }
+/** What an access key hears where only the main key may ask. */
+exports.ACCESS_KEY_REFUSED = { error: "This key can only make calls", code: "ACCESS_KEY" };
 function mountKeyApi(router, options) {
     const { base, usagePath, panelUrl, headerName, findKey, keyring, roles, portalSecret, usage, purchases, receipt, renewal } = options;
     /** Null when they cannot be read now: the holder is told so, and sees the rest. */
@@ -198,7 +201,7 @@ function mountKeyApi(router, options) {
             }
             const { key, accessId } = found;
             if (accessId && !forPrograms)
-                return res.status(403).json({ error: "This key can only make calls", code: "ACCESS_KEY" });
+                return res.status(403).json(exports.ACCESS_KEY_REFUSED);
             if (forPrograms && key.get("active") === false)
                 return res.status(401).json({ error: "Invalid API key" });
             if (allowance.asked.tooMany(String(key._id))) {

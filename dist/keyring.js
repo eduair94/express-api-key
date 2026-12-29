@@ -18,8 +18,9 @@ const MAX_LABEL_LENGTH = 40;
 /** How often `lastUsedAt` is written for one access key. */
 const TOUCH_EVERY_MS = 60000;
 const DUPLICATE = 11000;
-/** The form a hashed key has in the database. Sent as a key, it is an unknown one. */
-const storedKey = (secret, key) => `hk1_${(0, node_crypto_1.createHmac)('sha256', secret).update(key).digest('hex')}`;
+const STORED = 'hk1_';
+/** The form a hashed key has in the database. Sent as a key where `keyring` is on, it is an unknown one. */
+const storedKey = (secret, key) => `${STORED}${(0, node_crypto_1.createHmac)('sha256', secret).update(key).digest('hex')}`;
 exports.storedKey = storedKey;
 /** One line of plain text, or "" for anything else. */
 const labelOf = (value) => typeof value === 'string'
@@ -33,8 +34,8 @@ class Keyring {
         const { secret, accessPrefix, mainKeys = 'plain' } = options;
         if (typeof secret !== 'string' || secret.length < 32)
             throw new Error('keyring.secret needs at least 32 characters');
-        if (!/^[A-Za-z][A-Za-z0-9]{0,11}$/.test(accessPrefix) || accessPrefix === 'hk1') {
-            throw new Error('keyring.accessPrefix must be 1 to 12 letters or digits');
+        if (typeof accessPrefix !== 'string' || !/^[A-Za-z]{1,12}$/.test(accessPrefix)) {
+            throw new Error('keyring.accessPrefix must be 1 to 12 letters');
         }
         if (mainKeys !== 'plain' && mainKeys !== 'hashed')
             throw new Error("keyring.mainKeys must be 'plain' or 'hashed'");
@@ -47,7 +48,7 @@ class Keyring {
     }
     /** The key a caller sent, or null when it is unknown, revoked or stopped. */
     async find(sent) {
-        if (typeof sent !== 'string' || !sent || sent.length > MAX_KEY_LENGTH)
+        if (typeof sent !== 'string' || !sent || sent.length > MAX_KEY_LENGTH || sent.startsWith(STORED))
             return null;
         if (sent.startsWith(this.prefix)) {
             const access = await this.records.findOne({
